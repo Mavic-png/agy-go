@@ -1,0 +1,22 @@
+{
+  "name": "agy-go",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "bridge",
+    "app"
+  ],
+  "scripts": {
+    "build:protocol": "npm --workspace=@agy-go/protocol run build",
+    "build:projector": "npm --workspace=@agy-go/projector run build",
+    "build:bridge": "npm --workspace=@agy-go/bridge run build",
+    "build:app": "npm --workspace=@agy-go/app run build",
+    "build": "npm run build:protocol && npm run build:projector && npm run build:bridge && npm run build:app",
+    "start:hub": "npm --workspace=@agy-go/bridge run start",
+    "dev:hub": "npm --workspace=@agy-go/bridge run dev",
+    "dev:app": "npm --workspace=@agy-go/app run dev",
+    "test": "npm --workspace=@agy-go/projector run test && npm --workspace=@agy-go/bridge run test"
+  }
+}

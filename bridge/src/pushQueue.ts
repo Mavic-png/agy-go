@@ -1,0 +1,94 @@
+import { randomUUID } from 'node:crypto'
+import type { PushNotificationItem } from '@agy-go/protocol'
+
+interface Waiter {
+  resolve: (items: PushNotificationItem[]) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+interface DeviceQueue {
+  token: string
+  items: Array<PushNotificationItem & { expiresAtMs: number }>
+  waiters: Set<Waiter>
+  lastPollAt: number
+}
+
+const MAX_PENDING_PER_DEVICE = 32
+const ITEM_TTL_MS = 10 * 60_000
+const LONG_POLL_MS = 25_000
+
+export class PushQueueManager {
+  private queues = new Map<string, DeviceQueue>()
+
+  register(pullToken: string): void {
+    if (!pullToken || pullToken.length < 16) return
+    if (!this.queues.has(pullToken)) {
+      this.queues.set(pullToken, {
+        token: pullToken,
+        items: [],
+        waiters: new Set(),
+        lastPollAt: Date.now(),
+      })
+    }
+  }
+
+  unregister(pullToken: string): void {
+    const q = this.queues.get(pullToken)
+    if (!q) return
+    for (const w of q.waiters) {
+      clearTimeout(w.timer)
+      w.resolve([])
+    }
+    this.queues.delete(pullToken)
+  }
+
+  broadcast(item: Omit<PushNotificationItem, 'id' | 'createdAt'>): void {
+    const now = Date.now()
+    const full: PushNotificationItem & { expiresAtMs: number } = {
+      ...item,
+      id: randomUUID(),
+      createdAt: new Date(now).toISOString(),
+      expiresAtMs: now + ITEM_TTL_MS,
+    }
+    for (const q of this.queues.values()) {
+      q.items = q.items.filter((i) => i.expiresAtMs > now)
+      q.items.push(full)
+      if (q.items.length > MAX_PENDING_PER_DEVICE) {
+        q.items = q.items.slice(q.items.length - MAX_PENDING_PER_DEVICE)
+      }
+      if (q.waiters.size > 0) {
+        const snapshot = q.items.map(({ expiresAtMs: _e, ...pub }) => pub)
+        for (const w of q.waiters) {
+          clearTimeout(w.timer)
+          w.resolve(snapshot)
+        }
+        q.waiters.clear()
+      }
+    }
+  }
+
+  pull(pullToken: string, ackIds?: string[]): Promise<PushNotificationItem[] | null> {
+    const q = this.queues.get(pullToken)
+    if (!q) return Promise.resolve(null)
+    const now = Date.now()
+    q.lastPollAt = now
+    if (ackIds && ackIds.length > 0) {
+      const ackSet = new Set(ackIds)
+      q.items = q.items.filter((i) => !ackSet.has(i.id))
+    }
+    q.items = q.items.filter((i) => i.expiresAtMs > now)
+    if (q.items.length > 0) {
+      return Promise.resolve(q.items.map(({ expiresAtMs: _e, ...pub }) => pub))
+    }
+    return new Promise((resolve) => {
+      const waiter: Waiter = {
+        resolve,
+        timer: setTimeout(() => {
+          q.waiters.delete(waiter)
+          resolve([])
+        }, LONG_POLL_MS),
+      }
+      q.waiters.add(waiter)
+    })
+  }
+}

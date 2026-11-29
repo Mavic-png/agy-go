@@ -1,0 +1,87 @@
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import type { GitFileChange } from '@agy-go/protocol'
+
+function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
+  return new Promise((resolveDone) => {
+    const proc = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    let out = ''
+    const timer = setTimeout(() => {
+      try { proc.kill() } catch { /* ignore */ }
+      resolveDone({ ok: false, stdout: '' })
+    }, 5000)
+    proc.stdout?.on('data', (c: Buffer) => { out += c.toString('utf8') })
+    proc.on('exit', (code) => {
+      clearTimeout(timer)
+      resolveDone({ ok: code === 0, stdout: out })
+    })
+    proc.on('error', () => {
+      clearTimeout(timer)
+      resolveDone({ ok: false, stdout: '' })
+    })
+  })
+}
+
+export async function listDirectory(targetPath?: string): Promise<{
+  current: string
+  parent: string | null
+  entries: Array<{ name: string; path: string; isDir: boolean }>
+}> {
+  if (!targetPath && process.platform === 'win32') {
+    const drives: Array<{ name: string; path: string; isDir: boolean }> = []
+    for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const p = `${letter}:\\`
+      if (existsSync(p)) drives.push({ name: p, path: p, isDir: true })
+    }
+    return { current: '', parent: null, entries: [{ name: '用户目录', path: homedir(), isDir: true }, ...drives] }
+  }
+  const current = resolve(targetPath || homedir())
+  const raw = await readdir(current, { withFileTypes: true })
+  const entries = raw
+    .filter((d) => !d.name.startsWith('$') && d.name !== 'node_modules' && d.name !== '.git')
+    .map((d) => ({ name: d.name, path: join(current, d.name), isDir: d.isDirectory() }))
+    .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))
+    .slice(0, 200)
+  const parentDir = dirname(current)
+  const parent = parentDir === current ? (process.platform === 'win32' ? '' : null) : parentDir
+  return { current, parent, entries }
+}
+
+export async function getGitSummary(cwd: string): Promise<{ isGit: boolean; branch: string | null; changes: GitFileChange[] }> {
+  const b = await runGit(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  if (!b.ok) return { isGit: false, branch: null, changes: [] }
+  const st = await runGit(cwd, ['status', '--porcelain'])
+  const changes: GitFileChange[] = []
+  for (const line of st.stdout.split('\n')) {
+    if (line.length < 4) continue
+    const x = line[0]!
+    const y = line[1]!
+    const filePath = line.slice(3).trim()
+    changes.push({
+      path: filePath,
+      status: (x !== ' ' && x !== '?' ? x : y).trim() || 'M',
+      staged: x !== ' ' && x !== '?',
+    })
+  }
+  return { isGit: true, branch: b.stdout.trim() || null, changes }
+}
+
+export async function getGitFileDiff(cwd: string, relPath: string): Promise<string> {
+  if (!relPath || isAbsolute(relPath) || relPath.includes('..')) return ''
+  const unstaged = await runGit(cwd, ['diff', '--', relPath])
+  if (unstaged.stdout.trim()) return unstaged.stdout
+  const staged = await runGit(cwd, ['diff', '--cached', '--', relPath])
+  if (staged.stdout.trim()) return staged.stdout
+  try {
+    const abs = resolve(cwd, relPath)
+    if (!abs.startsWith(resolve(cwd))) return ''
+    const info = await stat(abs)
+    if (info.size > 256 * 1024) return '(文件过大，暂不预览)'
+    return await readFile(abs, 'utf8')
+  } catch {
+    return ''
+  }
+}

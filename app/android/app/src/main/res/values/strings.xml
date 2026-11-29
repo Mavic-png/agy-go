@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AGY Go</string>
+    <string name="title_activity_main">AGY Go</string>
+    <string name="package_name">app.agygo.mobile</string>
+    <string name="custom_url_scheme">app.agygo.mobile</string>
+</resources>

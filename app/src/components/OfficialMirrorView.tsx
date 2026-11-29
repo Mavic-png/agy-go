@@ -1,0 +1,92 @@
+import { useEffect, useState } from 'react'
+import type { OfficialConversationSummary, OfficialTranscriptItem, SessionSummary } from '@agy-go/protocol'
+import type { ApiClient } from '../lib/api'
+
+interface Props {
+  client: ApiClient
+  conversation: OfficialConversationSummary
+  onBack?: () => void
+  onHandedOff: (session: SessionSummary) => void
+}
+
+export function OfficialMirrorView({ client, conversation, onBack, onHandedOff }: Props) {
+  const [items, setItems] = useState<OfficialTranscriptItem[]>([])
+  const [summary, setSummary] = useState(conversation)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    const load = () => {
+      client
+        .get<{ summary: OfficialConversationSummary; items: OfficialTranscriptItem[] }>(
+          `/api/official/conversations/${conversation.source}/${encodeURIComponent(conversation.id)}`,
+        )
+        .then((res) => {
+          if (!active) return
+          setSummary(res.summary)
+          setItems(res.items)
+        })
+        .catch((err) => { if (active) setError(err instanceof Error ? err.message : String(err)) })
+    }
+    load()
+    const timer = setInterval(load, 4000)
+    return () => { active = false; clearInterval(timer) }
+  }, [client, conversation.id, conversation.source])
+
+  const handoff = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await client.post<{ session: SessionSummary }>(
+        `/api/official/conversations/${conversation.source}/${encodeURIComponent(conversation.id)}/handoff`,
+        {},
+      )
+      onHandedOff(res.session)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="main-pane" style={{ height: '100%' }}>
+      <div className="topbar">
+        {onBack && <button className="btn sm" onClick={onBack}>← 返回</button>}
+        <div className="topbar-title">
+          <div>{summary.title}</div>
+          <div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
+            只读镜像 · {summary.source === 'antigravity-2.0' ? '官方 Antigravity 2.0 桌面端' : '独立 agy CLI'} · 每 4 秒自动刷新
+          </div>
+        </div>
+        <button className="btn sm primary" disabled={busy} onClick={() => void handoff()}>
+          {busy ? '接力中…' : '一键转入同步工作台'}
+        </button>
+      </div>
+
+      <div className="scroll">
+        <div className="msg-wrap">
+          {error && <div className="pill red">{error}</div>}
+          {items.map((item) => (
+            <div key={item.stepIndex} className={item.role === 'user' ? 'bubble-user' : 'bubble-ai'}>
+              {item.thinking && (
+                <div className="muted" style={{ fontSize: 12, marginBottom: 6, borderLeft: '2px solid var(--border)', paddingLeft: 8 }}>
+                  💭 {item.thinking.slice(0, 320)}{item.thinking.length > 320 ? '…' : ''}
+                </div>
+              )}
+              {item.content}
+              {item.toolCalls && item.toolCalls.length > 0 && (
+                <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {item.toolCalls.map((t, idx) => (
+                    <span key={idx} className="pill mono">{t.name}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

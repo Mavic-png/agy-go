@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.agy-go/
+*.log
+.DS_Store
+app/android/app/build/
+app/android/.gradle/
+app/android/local.properties
+app/android/capacitor-cordova-android-plugins/
+app/android/app/src/main/assets/public/
+app/android/app/src/main/assets/capacitor.config.json
+*.apk

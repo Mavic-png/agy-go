@@ -1,0 +1,72 @@
+import { useEffect, useState } from 'react'
+import type { GitFileChange } from '@agy-go/protocol'
+import type { ApiClient } from '../lib/api'
+
+interface Props {
+  client: ApiClient
+  sessionId: string
+  onClose: () => void
+}
+
+export function DiffModal({ client, sessionId, onClose }: Props) {
+  const [branch, setBranch] = useState<string | null>(null)
+  const [changes, setChanges] = useState<GitFileChange[]>([])
+  const [selected, setSelected] = useState<string | null>(null)
+  const [diffText, setDiffText] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    client
+      .get<{ isGit: boolean; branch: string | null; changes: GitFileChange[] }>(`/api/sessions/${sessionId}/changes`)
+      .then((res) => {
+        if (!active) return
+        setBranch(res.branch)
+        setChanges(res.changes)
+        setLoading(false)
+      })
+      .catch(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [client, sessionId])
+
+  useEffect(() => {
+    if (!selected) return
+    let active = true
+    setDiffText('加载中…')
+    client
+      .get<{ diff: string }>(`/api/sessions/${sessionId}/diff?path=${encodeURIComponent(selected)}`)
+      .then((res) => { if (active) setDiffText(res.diff || '(无文本差异)') })
+      .catch(() => { if (active) setDiffText('读取差异失败') })
+    return () => { active = false }
+  }, [client, sessionId, selected])
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="topbar">
+          <div className="topbar-title">代码改动 {branch ? `· ${branch}` : ''}</div>
+          {selected && <button className="btn sm" onClick={() => setSelected(null)}>返回列表</button>}
+          <button className="btn sm" onClick={onClose}>关闭</button>
+        </div>
+        <div className="scroll" style={{ padding: 12 }}>
+          {loading && <div className="muted">读取 Git 状态中…</div>}
+          {!loading && !selected && changes.length === 0 && <div className="muted">当前工作目录暂无未提交改动。</div>}
+          {!selected && changes.map((c) => (
+            <div key={c.path} className="card clickable" style={{ display: 'flex', gap: 8, alignItems: 'center' }} onClick={() => setSelected(c.path)}>
+              <span className={`pill mono ${c.status === 'D' ? 'red' : c.status === 'A' || c.status === '?' ? 'green' : 'amber'}`}>
+                {c.status}
+              </span>
+              <span className="mono" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.path}</span>
+            </div>
+          ))}
+          {selected && (
+            <div>
+              <div className="mono muted" style={{ fontSize: 12, marginBottom: 8 }}>{selected}</div>
+              <div className="code-box" style={{ fontSize: 11.5 }}>{diffText}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

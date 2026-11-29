@@ -1,0 +1,7 @@
+{
+  "command": "node",
+  "args": ["dist/index.js"],
+  "restart_policy": "on-failure",
+  "display_name": "AGY Go Sync Hub",
+  "description": "Local PC-Mobile real-time sync hub for Antigravity CLI (ACP) and Antigravity 2.0 companion mirror."
+}
