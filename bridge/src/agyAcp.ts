@@ -74,6 +74,8 @@ export class AgyAcpClient {
   private nextId = 0
   private pending = new Map<number, PendingRpc>()
   private buffer = ''
+  private stderrBuf = ''
+  private stderrTail = ''
   private closed = false
   onMessage?: (method: string, params: RpcObject, id?: RpcId) => void
   onClose?: (error?: Error) => void
@@ -102,8 +104,33 @@ export class AgyAcpClient {
       windowsHide: true,
     })
     this.proc.stdout?.on('data', (chunk: Buffer) => this.onData(chunk))
-    this.proc.on('exit', () => this.handleClose(new Error('Antigravity CLI 进程已退出')))
+    this.proc.stderr?.on('data', (chunk: Buffer) => this.onStderr(chunk))
+    this.proc.on('exit', (code) => {
+      const detail = this.stderrTail.trim().slice(-240)
+      const msg = code && detail
+        ? `Antigravity CLI 进程已退出 (code=${code}): ${detail}`
+        : 'Antigravity CLI 进程已退出'
+      this.handleClose(new Error(msg))
+    })
     this.proc.on('error', (err) => this.handleClose(err))
+  }
+
+  private onStderr(chunk: Buffer): void {
+    const text = chunk.toString('utf8')
+    this.stderrTail = (this.stderrTail + text).slice(-4096)
+    this.stderrBuf += text
+    let idx: number
+    while ((idx = this.stderrBuf.indexOf('\n')) >= 0) {
+      const line = this.stderrBuf.slice(0, idx).trim()
+      this.stderrBuf = this.stderrBuf.slice(idx + 1)
+      if (line.includes('Open the following link to authenticate')) {
+        this.handleClose(new Error('LOGIN_REQUIRED'))
+        return
+      }
+    }
+    if (this.stderrBuf.includes('Open the following link to authenticate')) {
+      this.handleClose(new Error('LOGIN_REQUIRED'))
+    }
   }
 
   private onData(chunk: Buffer): void {
@@ -364,6 +391,7 @@ export async function discoverAgy(force = false): Promise<AgyHealthStatus> {
       version: acp.version || version,
       status: 'ready',
       models: acp.availableModels,
+      availableEfforts: acp.availableEfforts,
       currentModelId: acp.modelId,
       currentEffort: acp.effort,
     }

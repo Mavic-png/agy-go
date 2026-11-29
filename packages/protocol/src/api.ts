@@ -67,6 +67,7 @@ export interface AgyHealthStatus {
   version?: string
   status: 'not_installed' | 'unchecked' | 'ready' | 'login_required' | 'error'
   models: ModelInfo[]
+  availableEfforts?: string[]
   currentModelId?: string
   currentEffort?: string
   error?: string

@@ -8,6 +8,7 @@ interface Waiter {
 
 interface DeviceQueue {
   token: string
+  deviceId?: string
   items: Array<PushNotificationItem & { expiresAtMs: number }>
   waiters: Set<Waiter>
   lastPollAt: number
@@ -20,16 +21,20 @@ const LONG_POLL_MS = 25_000
 export class PushQueueManager {
   private queues = new Map<string, DeviceQueue>()
 
-  register(pullToken: string): void {
+  register(pullToken: string, deviceId?: string): void {
     if (!pullToken || pullToken.length < 16) return
-    if (!this.queues.has(pullToken)) {
-      this.queues.set(pullToken, {
-        token: pullToken,
-        items: [],
-        waiters: new Set(),
-        lastPollAt: Date.now(),
-      })
+    const existing = this.queues.get(pullToken)
+    if (existing) {
+      if (deviceId) existing.deviceId = deviceId
+      return
     }
+    this.queues.set(pullToken, {
+      token: pullToken,
+      deviceId,
+      items: [],
+      waiters: new Set(),
+      lastPollAt: Date.now(),
+    })
   }
 
   unregister(pullToken: string): void {
@@ -40,6 +45,12 @@ export class PushQueueManager {
       w.resolve([])
     }
     this.queues.delete(pullToken)
+  }
+
+  unregisterByDevice(deviceId: string): void {
+    for (const [token, q] of this.queues) {
+      if (q.deviceId === deviceId) this.unregister(token)
+    }
   }
 
   broadcast(item: Omit<PushNotificationItem, 'id' | 'createdAt'>): void {

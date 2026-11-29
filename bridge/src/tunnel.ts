@@ -27,7 +27,11 @@ export class TunnelManager {
   url: string | null = null
   error?: string
 
-  async start(localPort: number, token?: string): Promise<{ status: TunnelStatus; url: string | null; error?: string }> {
+  async start(
+    localPort: number,
+    token?: string,
+    publicUrl?: string,
+  ): Promise<{ status: TunnelStatus; url: string | null; error?: string }> {
     await this.stop()
     const bin = findCloudflared()
     if (!bin) {
@@ -36,7 +40,8 @@ export class TunnelManager {
       return { status: this.status, url: null, error: this.error }
     }
     this.status = 'starting'
-    this.url = null
+    const normalizedPublicUrl = publicUrl?.trim().replace(/\/+$/, '') || null
+    this.url = token && normalizedPublicUrl && /^https?:\/\//i.test(normalizedPublicUrl) ? normalizedPublicUrl : null
     this.error = undefined
     const args = token
       ? ['tunnel', '--no-autoupdate', 'run', '--token', token]

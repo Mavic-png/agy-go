@@ -43,13 +43,41 @@ export async function startHubServer(port: number): Promise<HubServerHandle> {
   const tunnel = new TunnelManager()
   const webDist = resolveWebDistDir()
   const globalSockets = new Set<WebSocket>()
+  const deviceSockets = new Map<string, Set<WebSocket>>()
+
+  const trackDeviceSocket = (deviceId: string | undefined, ws: WebSocket) => {
+    if (!deviceId) return
+    let set = deviceSockets.get(deviceId)
+    if (!set) { set = new Set(); deviceSockets.set(deviceId, set) }
+    set.add(ws)
+    ws.on('close', () => {
+      set?.delete(ws)
+      if (set && set.size === 0) deviceSockets.delete(deviceId)
+    })
+  }
+
+  const disconnectDevice = (deviceId: string) => {
+    const set = deviceSockets.get(deviceId)
+    if (set) {
+      for (const ws of set) {
+        try { ws.close(4001, 'Device revoked') } catch { /* ignore */ }
+      }
+      deviceSockets.delete(deviceId)
+    }
+    push.unregisterByDevice(deviceId)
+  }
 
   hub.onGlobalChange(() => {
     for (const ws of globalSockets) sendWs(ws, { type: 'sessions_changed' })
   })
 
   const server = createServer(async (req, res) => {
+    const hasOrigin = typeof req.headers.origin === 'string' && req.headers.origin.length > 0
     const cors = resolveAllowedCorsOrigin(req, tunnel.url)
+    if (hasOrigin && !cors) {
+      sendJson(res, 403, { error: 'Forbidden Origin' })
+      return
+    }
     if (req.method === 'OPTIONS') {
       if (cors) {
         res.writeHead(204, {
@@ -65,10 +93,21 @@ export async function startHubServer(port: number): Promise<HubServerHandle> {
       return
     }
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+    const method = (req.method || 'GET').toUpperCase()
+    if (
+      url.pathname.startsWith('/api/') &&
+      (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE')
+    ) {
+      const ct = (req.headers['content-type'] || '').toLowerCase()
+      if (!ct.includes('application/json')) {
+        sendJson(res, 415, { error: 'Content-Type must be application/json' }, cors)
+        return
+      }
+    }
     try {
       if (url.pathname === '/health' || url.pathname.startsWith('/api/')) {
         const { handleApiRoute } = await import('./routes.js')
-        const handled = await handleApiRoute(req, res, url, { port, auth, hub, mirror, push, tunnel })
+        const handled = await handleApiRoute(req, res, url, { port, auth, hub, mirror, push, tunnel, disconnectDevice })
         if (!handled) sendJson(res, 404, { error: 'Not Found' }, cors)
         return
       }
@@ -80,13 +119,23 @@ export async function startHubServer(port: number): Promise<HubServerHandle> {
 
   const wss = new WebSocketServer({ noServer: true })
   server.on('upgrade', (req, socket, head) => {
+    const hasOrigin = typeof req.headers.origin === 'string' && req.headers.origin.length > 0
+    if (hasOrigin && !resolveAllowedCorsOrigin(req, tunnel.url)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
+      socket.destroy()
+      return
+    }
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
-    if (!auth.isWsAuthorized(req, url)) {
+    const wsAuth = auth.authorizeWs(req, url)
+    if (!wsAuth.ok) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
       socket.destroy()
       return
     }
-    wss.handleUpgrade(req, socket, head, (ws) => attachWs(ws, url, hub, globalSockets))
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      trackDeviceSocket(wsAuth.deviceId, ws)
+      attachWs(ws, url, hub, globalSockets)
+    })
   })
 
   const bindHost = process.env.AGY_GO_BIND?.trim() || '0.0.0.0'

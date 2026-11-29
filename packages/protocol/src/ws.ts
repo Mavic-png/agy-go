@@ -1,5 +1,5 @@
 import type { EventEnvelope } from './events.js'
-import type { ImageAttachment, PermissionMode, SubmitPlacement } from './types.js'
+import type { ImageAttachment, PermissionMode, SessionStatus, SubmitPlacement } from './types.js'
 
 export type WsClientMessage =
   | {
@@ -22,7 +22,7 @@ export type WsClientMessage =
   | { type: 'ping'; ts: number }
 
 export type WsServerMessage =
-  | { type: 'hello'; sessionId: string; latestSeq: number; status: string }
+  | { type: 'hello'; sessionId: string; latestSeq: number; status: SessionStatus }
   | { type: 'replay'; events: EventEnvelope[]; truncated?: boolean }
   | { type: 'event'; envelope: EventEnvelope }
   | { type: 'sessions_changed' }

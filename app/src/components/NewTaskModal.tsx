@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ModelInfo, PermissionMode, ProjectSummary, SessionSummary } from '@agy-go/protocol'
 import type { ApiClient } from '../lib/api'
 import { isNativeAndroid } from '../lib/nativeBridge'
@@ -8,20 +8,29 @@ interface Props {
   client: ApiClient
   projects: ProjectSummary[]
   models: ModelInfo[]
+  availableEfforts: string[]
   allowBypass: boolean
   onCreated: (session: SessionSummary) => void
   onClose: () => void
 }
 
-export function NewTaskModal({ client, projects, models, allowBypass, onCreated, onClose }: Props) {
+export function NewTaskModal({ client, projects, models, availableEfforts, allowBypass, onCreated, onClose }: Props) {
   const [cwd, setCwd] = useState(projects[0]?.path || '')
   const [title, setTitle] = useState('')
   const [model, setModel] = useState('')
+  const [effort, setEffort] = useState('')
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default')
   const [prompt, setPrompt] = useState('')
   const [browseOpen, setBrowseOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!browseOpen) return
+    const onBackEvent = (ev: Event) => { ev.preventDefault(); setBrowseOpen(false) }
+    window.addEventListener('agy-go-back', onBackEvent)
+    return () => window.removeEventListener('agy-go-back', onBackEvent)
+  }, [browseOpen])
 
   const submit = async () => {
     setBusy(true)
@@ -31,6 +40,7 @@ export function NewTaskModal({ client, projects, models, allowBypass, onCreated,
         cwd: cwd.trim() || undefined,
         title: title.trim() || undefined,
         model: model || undefined,
+        effort: effort || undefined,
         permissionMode,
         initialPrompt: prompt.trim() || undefined,
         source: isNativeAndroid() || window.innerWidth < 860 ? 'mobile' : 'pc',
@@ -70,12 +80,18 @@ export function NewTaskModal({ client, projects, models, allowBypass, onCreated,
               </div>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <select className="input" value={model} onChange={(e) => setModel(e.target.value)}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <select className="input" style={{ flex: 1, minWidth: 130 }} value={model} onChange={(e) => setModel(e.target.value)}>
               <option value="">默认模型</option>
               {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
-            <select className="input" value={permissionMode} onChange={(e) => setPermissionMode(e.target.value as PermissionMode)}>
+            {availableEfforts.length > 0 && (
+              <select className="input" style={{ flex: 1, minWidth: 110 }} value={effort} onChange={(e) => setEffort(e.target.value)}>
+                <option value="">思考: 默认</option>
+                {availableEfforts.map((eff) => <option key={eff} value={eff}>思考: {eff}</option>)}
+              </select>
+            )}
+            <select className="input" style={{ flex: 1, minWidth: 120 }} value={permissionMode} onChange={(e) => setPermissionMode(e.target.value as PermissionMode)}>
               <option value="default">询问审批</option>
               <option value="acceptEdits">自动改文件</option>
               <option value="auto">自动模式</option>

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { OfficialConversationSummary, OfficialTranscriptItem } from '@agy-go/protocol'
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
@@ -33,12 +33,29 @@ function decodeArgs(raw: unknown): Record<string, unknown> {
   return out
 }
 
+function inferCwdHint(toolCalls: Array<{ name: string; args: Record<string, unknown> }>): string | undefined {
+  for (const call of toolCalls) {
+    const args = call.args
+    for (const key of ['Cwd', 'cwd', 'SearchPath', 'DirectoryPath', 'Path', 'TargetFile', 'AbsolutePath']) {
+      const val = args[key]
+      if (typeof val !== 'string') continue
+      const p = val.trim()
+      if (!p || p.includes('.gemini')) continue
+      if (/^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/')) {
+        return key === 'Cwd' || key === 'cwd' || key === 'DirectoryPath' || key === 'SearchPath' ? p : dirname(p)
+      }
+    }
+  }
+  return undefined
+}
+
 export function parseTranscriptLines(text: string): {
   items: OfficialTranscriptItem[]
   title: string
   model?: string
   status: OfficialConversationSummary['status']
   lastPreview?: string
+  cwdHint?: string
 } {
   const items: OfficialTranscriptItem[] = []
   let title = ''
@@ -47,6 +64,7 @@ export function parseTranscriptLines(text: string): {
   let lastStepType = ''
   let lastHasTools = false
   let lastPreview: string | undefined
+  let cwdHint: string | undefined
 
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
@@ -83,6 +101,7 @@ export function parseTranscriptLines(text: string): {
           return { name, args: decodeArgs(o.args ?? o.arguments) }
         })
         .filter((x): x is { name: string; args: Record<string, unknown> } => x !== null)
+      if (!cwdHint && toolCalls.length > 0) cwdHint = inferCwdHint(toolCalls)
       if (rawContent.trim() || thinking?.trim() || toolCalls.length > 0) {
         items.push({
           stepIndex,
@@ -109,7 +128,7 @@ export function parseTranscriptLines(text: string): {
   } else if (lastStepStatus === 'DONE' || lastStepStatus === 'COMPLETED') {
     derivedStatus = lastStepType === 'PLANNER_RESPONSE' && lastHasTools ? 'running' : 'completed'
   }
-  return { items, title: title || '反重力对话', model, status: derivedStatus, lastPreview }
+  return { items, title: title || '反重力对话', model, status: derivedStatus, lastPreview, cwdHint }
 }
 
 function transcriptFileFor(baseDir: string, id: string): string {
@@ -165,6 +184,7 @@ export async function listOfficialBrains(limit = 40): Promise<OfficialConversati
           model: parsed.model,
           status: parsed.status,
           lastPreview: parsed.lastPreview,
+          cwdHint: parsed.cwdHint,
         }
       } catch {
         return null
@@ -196,6 +216,7 @@ export async function readOfficialBrainTranscript(
         model: parsed.model,
         status: parsed.status,
         lastPreview: parsed.lastPreview,
+        cwdHint: parsed.cwdHint,
       },
       items: parsed.items,
     }

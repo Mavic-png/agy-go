@@ -25,6 +25,7 @@ export type AgentEvent =
       title?: string
       model?: string
       effort?: string
+      availableEfforts?: string[]
       permissionMode: PermissionMode
       contextWindow?: number
       version?: string

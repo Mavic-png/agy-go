@@ -33,6 +33,7 @@ interface QueuedInput {
 interface PendingDecision {
   rpcId: RpcId
   kind: 'permission' | 'question'
+  summary: string
   questionReq?: QuestionRequest
 }
 
@@ -40,6 +41,8 @@ interface LiveSession {
   id: string
   acp: AgyAcpClient | null
   opening?: Promise<AgyAcpClient>
+  openingCancelled: boolean
+  pendingBypassRestart: boolean
   seq: number
   turn: number
   running: boolean
@@ -48,6 +51,10 @@ interface LiveSession {
   queue: QueuedInput[]
   decisions: Map<string, PendingDecision>
   subscribers: Set<SessionEventListener>
+  persistedEvents: EventEnvelope[]
+  pendingDeltaType?: 'assistant.text.delta' | 'assistant.thinking.delta'
+  pendingDeltaChunks: EventEnvelope[]
+  pendingDeltaLen: number
 }
 
 export class SessionHub {
@@ -73,20 +80,92 @@ export class SessionHub {
     if (!entry) {
       const existing = this.store.readEvents(id)
       const maxSeq = existing.length > 0 ? existing[existing.length - 1]!.seq : 0
-      entry = { id, acp: null, seq: maxSeq, turn: 0, running: false, queue: [], decisions: new Map(), subscribers: new Set() }
+      entry = {
+        id,
+        acp: null,
+        openingCancelled: false,
+        pendingBypassRestart: false,
+        seq: maxSeq,
+        turn: 0,
+        running: false,
+        queue: [],
+        decisions: new Map(),
+        subscribers: new Set(),
+        persistedEvents: existing,
+        pendingDeltaChunks: [],
+        pendingDeltaLen: 0,
+      }
       this.live.set(id, entry)
     }
     return entry
   }
 
+  private flushPendingDelta(id: string, entry: LiveSession): void {
+    if (!entry.pendingDeltaType || entry.pendingDeltaChunks.length === 0) return
+    const text = entry.pendingDeltaChunks
+      .map((c) => (c.event.type === 'assistant.text.delta' || c.event.type === 'assistant.thinking.delta' ? c.event.text : ''))
+      .join('')
+    const last = entry.pendingDeltaChunks[entry.pendingDeltaChunks.length - 1]!
+    const compacted: EventEnvelope = {
+      seq: last.seq,
+      ts: last.ts,
+      sessionId: id,
+      event: { type: entry.pendingDeltaType, text },
+    }
+    entry.pendingDeltaChunks = []
+    entry.pendingDeltaType = undefined
+    entry.pendingDeltaLen = 0
+    this.store.appendEvent(id, compacted)
+    entry.persistedEvents.push(compacted)
+  }
+
   emit(id: string, event: AgentEvent): EventEnvelope {
     const entry = this.getOrCreateLive(id)
+    const isDelta = event.type === 'assistant.text.delta' || event.type === 'assistant.thinking.delta'
+    if (isDelta) {
+      if (entry.pendingDeltaType && entry.pendingDeltaType !== event.type) {
+        this.flushPendingDelta(id, entry)
+      }
+      const env: EventEnvelope = { seq: ++entry.seq, ts: new Date().toISOString(), sessionId: id, event }
+      entry.pendingDeltaType = event.type
+      entry.pendingDeltaChunks.push(env)
+      entry.pendingDeltaLen += event.text.length
+      for (const sub of entry.subscribers) {
+        try { sub(env) } catch { /* ignore */ }
+      }
+      if (entry.pendingDeltaLen >= 16_384) this.flushPendingDelta(id, entry)
+      return env
+    }
+    this.flushPendingDelta(id, entry)
     const env: EventEnvelope = { seq: ++entry.seq, ts: new Date().toISOString(), sessionId: id, event }
     this.store.appendEvent(id, env)
+    entry.persistedEvents.push(env)
     for (const sub of entry.subscribers) {
       try { sub(env) } catch { /* ignore */ }
     }
     return env
+  }
+
+  private nextPendingDecision(entry: LiveSession): SessionSummary['pendingDecision'] {
+    const first = entry.decisions.entries().next()
+    if (first.done) return undefined
+    const [requestId, dec] = first.value
+    return { kind: dec.kind, requestId, summary: dec.summary }
+  }
+
+  private resolveAllPendingDecisions(id: string, entry: LiveSession, replyAcp: boolean): void {
+    if (entry.decisions.size === 0) return
+    const items = [...entry.decisions.entries()]
+    entry.decisions.clear()
+    for (const [reqId, dec] of items) {
+      if (dec.kind === 'permission') {
+        if (replyAcp) entry.acp?.reply(dec.rpcId, { outcome: { outcome: 'cancelled' } })
+        this.emit(id, { type: 'permission.resolved', requestId: reqId, outcome: 'cancelled' })
+      } else {
+        if (replyAcp) entry.acp?.reply(dec.rpcId, { action: 'cancel' })
+        this.emit(id, { type: 'question.resolved', requestId: reqId, cancelled: true })
+      }
+    }
   }
 
   private updateSummary(id: string, patch: Partial<SessionSummary>): void {
@@ -136,7 +215,24 @@ export class SessionHub {
   }
 
   getEvents(id: string, afterSeq = 0): EventEnvelope[] {
-    return this.store.readEvents(id, afterSeq)
+    const entry = this.getOrCreateLive(id)
+    const persisted = afterSeq > 0
+      ? entry.persistedEvents.filter((e) => e.seq > afterSeq)
+      : entry.persistedEvents
+    const pending = afterSeq > 0
+      ? entry.pendingDeltaChunks.filter((e) => e.seq > afterSeq)
+      : entry.pendingDeltaChunks
+    return pending.length > 0 ? [...persisted, ...pending] : [...persisted]
+  }
+
+  renameSession(id: string, title: string): SessionSummary | null {
+    const clean = title.trim().slice(0, 80)
+    if (!clean) return null
+    const cur = this.store.get(id)
+    if (!cur) return null
+    this.updateSummary(id, { title: clean })
+    this.emit(id, { type: 'session.title', title: clean })
+    return this.store.get(id) ?? null
   }
 
   getLatestSeq(id: string): number {
@@ -173,6 +269,7 @@ export class SessionHub {
         title: summary.title,
         model: acp.modelId,
         effort: acp.effort,
+        availableEfforts: acp.availableEfforts,
         permissionMode: acp.permissionMode,
         version: acp.version,
         capabilities: {
@@ -198,6 +295,8 @@ export class SessionHub {
   private wireAcpHandlers(id: string, entry: LiveSession, acp: AgyAcpClient): void {
     acp.onClose = () => {
       if (entry.acp === acp) entry.acp = null
+      this.flushPendingDelta(id, entry)
+      this.resolveAllPendingDecisions(id, entry, false)
       if (entry.running) {
         entry.running = false
         this.updateSummary(id, { status: 'error', pendingDecision: undefined })
@@ -206,11 +305,12 @@ export class SessionHub {
     acp.onMessage = (method, params, rpcId) => {
       if (method === 'session/request_permission' && rpcId !== undefined) {
         const req = parsePermissionRequest(String(rpcId), params)
-        entry.decisions.set(req.requestId, { rpcId, kind: 'permission' })
+        const decSummary = req.command || req.title
+        entry.decisions.set(req.requestId, { rpcId, kind: 'permission', summary: decSummary })
         this.emit(id, { type: 'permission.request', request: req })
         this.updateSummary(id, {
           status: 'requires-action',
-          pendingDecision: { kind: 'permission', requestId: req.requestId, summary: req.command || req.title },
+          pendingDecision: this.nextPendingDecision(entry),
         })
         this.pushQueue.broadcast({
           sessionId: id,
@@ -225,12 +325,12 @@ export class SessionHub {
       if (method === 'elicitation/create' && rpcId !== undefined) {
         const req = parseElicitationRequest(String(rpcId), params)
         if (!req) { acp.reply(rpcId, { action: 'cancel' }); return }
-        entry.decisions.set(req.requestId, { rpcId, kind: 'question', questionReq: req })
-        this.emit(id, { type: 'question.request', request: req })
         const firstQ = req.questions[0]?.question || req.title || '有新问题等待回答'
+        entry.decisions.set(req.requestId, { rpcId, kind: 'question', summary: firstQ, questionReq: req })
+        this.emit(id, { type: 'question.request', request: req })
         this.updateSummary(id, {
           status: 'requires-action',
-          pendingDecision: { kind: 'question', requestId: req.requestId, summary: firstQ },
+          pendingDecision: this.nextPendingDecision(entry),
         })
         this.pushQueue.broadcast({
           sessionId: id,
@@ -326,6 +426,7 @@ export class SessionHub {
     const isFirst = summary.messageCount === 0
     const nextTitle = isFirst && summary.title === '新对话' ? input.text.trim().split('\n')[0]!.slice(0, 48) : summary.title
     entry.running = true
+    entry.openingCancelled = false
     entry.turn += 1
     entry.firstChunkMs = undefined
     entry.lastChunkMs = undefined
@@ -348,13 +449,31 @@ export class SessionHub {
     })
 
     try {
+      if (entry.pendingBypassRestart && entry.acp) {
+        entry.pendingBypassRestart = false
+        const old = entry.acp
+        entry.acp = null
+        await old.close()
+      }
       const acp = await this.ensureAcp(id)
+      if (entry.openingCancelled) {
+        this.emit(id, { type: 'turn.end', turn: entry.turn, reason: 'interrupted', durationMs: Date.now() - turnStart })
+        this.updateSummary(id, { status: 'idle', pendingDecision: undefined })
+        return
+      }
       const blocks: unknown[] = []
       if (input.text.trim()) blocks.push({ type: 'text', text: input.text })
-      if (input.images && acp.supportsImages) {
-        for (const img of input.images) {
-          blocks.push({ type: 'image', mimeType: img.mimeType, data: img.dataBase64 })
+      if (input.images && input.images.length > 0) {
+        if (acp.supportsImages) {
+          for (const img of input.images) {
+            blocks.push({ type: 'image', mimeType: img.mimeType, data: img.dataBase64 })
+          }
+        } else {
+          this.emit(id, { type: 'notice', level: 'warn', message: '当前模型或 CLI 暂不支持图片输入，已忽略附带图片。' })
         }
+      }
+      if (blocks.length === 0) {
+        throw new Error('当前模型不支持图片输入，请输入文字内容后重试')
       }
       const res = await acp.prompt(blocks)
       const usage = parseUsageDelta(res.usage)
@@ -393,17 +512,9 @@ export class SessionHub {
   cancel(id: string, dropQueued = true): void {
     const entry = this.live.get(id)
     if (!entry) return
+    entry.openingCancelled = true
     if (dropQueued) entry.queue = []
-    for (const [reqId, dec] of entry.decisions) {
-      if (dec.kind === 'permission') {
-        entry.acp?.reply(dec.rpcId, { outcome: { outcome: 'cancelled' } })
-        this.emit(id, { type: 'permission.resolved', requestId: reqId, outcome: 'cancelled' })
-      } else {
-        entry.acp?.reply(dec.rpcId, { action: 'cancel' })
-        this.emit(id, { type: 'question.resolved', requestId: reqId, cancelled: true })
-      }
-    }
-    entry.decisions.clear()
+    this.resolveAllPendingDecisions(id, entry, true)
     entry.acp?.cancel()
   }
 
@@ -417,9 +528,10 @@ export class SessionHub {
       : { outcome: 'selected', optionId }
     entry.acp?.reply(dec.rpcId, { outcome })
     this.emit(id, { type: 'permission.resolved', requestId, outcome: optionId || 'cancelled' })
+    const nextPending = this.nextPendingDecision(entry)
     this.updateSummary(id, {
-      status: entry.decisions.size > 0 ? 'requires-action' : entry.running ? 'running' : 'idle',
-      pendingDecision: undefined,
+      status: nextPending ? 'requires-action' : entry.running ? 'running' : 'idle',
+      pendingDecision: nextPending,
     })
     return true
   }
@@ -437,9 +549,10 @@ export class SessionHub {
     const reply = buildElicitationReply(dec.questionReq, answers, cancelled)
     entry.acp?.reply(dec.rpcId, reply)
     this.emit(id, { type: 'question.resolved', requestId, cancelled: Boolean(cancelled) })
+    const nextPending = this.nextPendingDecision(entry)
     this.updateSummary(id, {
-      status: entry.decisions.size > 0 ? 'requires-action' : entry.running ? 'running' : 'idle',
-      pendingDecision: undefined,
+      status: nextPending ? 'requires-action' : entry.running ? 'running' : 'idle',
+      pendingDecision: nextPending,
     })
     return true
   }
@@ -461,9 +574,14 @@ export class SessionHub {
     })
     if (entry.acp?.isOpen) {
       if (needRestartForBypass) {
-        const old = entry.acp
-        entry.acp = null
-        await old.close()
+        if (entry.running) {
+          entry.pendingBypassRestart = true
+          this.emit(id, { type: 'notice', level: 'info', message: '权限模式已更新，将在当前轮结束后自动重启生效。' })
+        } else {
+          const old = entry.acp
+          entry.acp = null
+          await old.close()
+        }
       } else {
         await entry.acp.setConfig(opts)
       }
@@ -481,6 +599,9 @@ export class SessionHub {
   }
 
   async shutdown(): Promise<void> {
+    for (const [id, entry] of this.live) {
+      this.flushPendingDelta(id, entry)
+    }
     await Promise.all([...this.live.values()].map((e) => e.acp?.close().catch(() => {})))
     this.live.clear()
   }

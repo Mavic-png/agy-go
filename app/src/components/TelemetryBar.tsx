@@ -4,6 +4,7 @@ import type { SessionViewState } from '@agy-go/projector'
 interface Props {
   state: SessionViewState
   models: ModelInfo[]
+  availableEfforts: string[]
   allowBypass: boolean
   onConfig: (patch: { model?: string; effort?: string; permissionMode?: PermissionMode }) => void
   onOpenDiff: () => void
@@ -16,7 +17,7 @@ const BASE_MODES: Array<{ id: PermissionMode; label: string }> = [
   { id: 'plan', label: '规划模式' },
 ]
 
-export function TelemetryBar({ state, models, allowBypass, onConfig, onOpenDiff }: Props) {
+export function TelemetryBar({ state, models, availableEfforts, allowBypass, onConfig, onOpenDiff }: Props) {
   const modes = allowBypass ? [...BASE_MODES, { id: 'bypassPermissions' as PermissionMode, label: '跳过审批' }] : BASE_MODES
   const ctxPct = state.contextUsage?.size
     ? Math.min(100, Math.round((state.contextUsage.used / state.contextUsage.size) * 100))
@@ -39,6 +40,23 @@ export function TelemetryBar({ state, models, allowBypass, onConfig, onOpenDiff 
           <option key={m.id} value={m.id}>{m.name}</option>
         ))}
       </select>
+
+      {(availableEfforts.length > 0 || state.effort) && (
+        <select
+          className="pill"
+          value={state.effort || ''}
+          onChange={(e) => e.target.value && onConfig({ effort: e.target.value })}
+          aria-label="思考强度"
+        >
+          {!state.effort && <option value="">思考: 默认</option>}
+          {state.effort && !availableEfforts.includes(state.effort) && (
+            <option value={state.effort}>思考: {state.effort}</option>
+          )}
+          {availableEfforts.map((eff) => (
+            <option key={eff} value={eff}>思考: {eff}</option>
+          ))}
+        </select>
+      )}
 
       <select
         className="pill"

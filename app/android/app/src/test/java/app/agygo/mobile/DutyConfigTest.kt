@@ -13,8 +13,10 @@ class DutyConfigTest {
             pullToken = "pull-456",
             hostName = "Workstation",
             enabled = true,
+            fallbackUrl = "http://192.168.1.10:17480",
         )
         assertEquals("https://hub.example.trycloudflare.com", cfg.serverUrl)
+        assertEquals("http://192.168.1.10:17480", cfg.fallbackUrl)
         assertEquals("tok-123", cfg.authToken)
         assertEquals("pull-456", cfg.pullToken)
         assertEquals("Workstation", cfg.hostName)

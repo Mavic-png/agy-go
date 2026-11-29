@@ -1,11 +1,13 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { join } from 'node:path'
 import type { PairedDevice, PairingOffer } from '@agy-go/protocol'
 import { DATA_DIR, readJsonFile, writeJsonAtomic } from './config.js'
 
 interface StoredDevice extends PairedDevice {
-  token: string
+  tokenHash: string
+  /** Legacy plaintext field migrated to tokenHash on load */
+  token?: string
 }
 
 interface AuthStore {
@@ -19,15 +21,30 @@ interface PendingPair {
   expiresAt: string
 }
 
+interface WsTicketEntry {
+  expiresAtMs: number
+  deviceId?: string
+}
+
 const AUTH_FILE = join(DATA_DIR, 'auth.json')
 const PAIR_TTL_MS = 5 * 60_000
 const DEVICE_TTL_MS = 30 * 24 * 60 * 60_000
 const WS_TICKET_TTL_MS = 15_000
+const LOOPBACK_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
+
+function sha256Hex(v: string): string {
+  return createHash('sha256').update(v, 'utf8').digest('hex')
+}
 
 function safeEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a)
   const bb = Buffer.from(b)
   return ba.length === bb.length && timingSafeEqual(ba, bb)
+}
+
+export function isLoopbackHostHeader(hostHeader: string | undefined): boolean {
+  if (!hostHeader || typeof hostHeader !== 'string') return false
+  return LOOPBACK_HOST_RE.test(hostHeader.trim())
 }
 
 export function resolveAllowedCorsOrigin(req: IncomingMessage, tunnelUrl?: string | null): string | null {
@@ -53,21 +70,32 @@ export function resolveAllowedCorsOrigin(req: IncomingMessage, tunnelUrl?: strin
 export class AuthManager {
   private store: AuthStore
   private pendingPairs = new Map<string, PendingPair>()
-  private wsTickets = new Map<string, number>()
+  private wsTickets = new Map<string, WsTicketEntry>()
 
   constructor() {
     const loaded = readJsonFile<Partial<AuthStore>>(AUTH_FILE, {})
+    const rawDevices = Array.isArray(loaded.devices) ? loaded.devices : []
+    const migrated: StoredDevice[] = rawDevices
+      .filter((d): d is StoredDevice => Boolean(d && typeof d.deviceId === 'string'))
+      .map((d) => {
+        const tokenHash = typeof d.tokenHash === 'string' && d.tokenHash.length === 64
+          ? d.tokenHash
+          : (typeof d.token === 'string' && d.token ? sha256Hex(d.token) : '')
+        const { token: _legacy, ...rest } = d
+        return { ...rest, tokenHash }
+      })
+      .filter((d) => d.tokenHash.length === 64)
     this.store = {
       lanToken: typeof loaded.lanToken === 'string' && loaded.lanToken.length >= 16
         ? loaded.lanToken
         : randomBytes(24).toString('base64url'),
-      devices: Array.isArray(loaded.devices) ? loaded.devices : [],
+      devices: migrated,
     }
     this.save()
   }
 
   private save(): void {
-    writeJsonAtomic(AUTH_FILE, this.store)
+    writeJsonAtomic(AUTH_FILE, this.store, 0o600)
   }
 
   getLanToken(): string {
@@ -84,6 +112,7 @@ export class AuthManager {
     const addr = req.socket.remoteAddress || ''
     const loopback = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
     if (!loopback) return false
+    if (!isLoopbackHostHeader(req.headers.host)) return false
     const proxyHeaders = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'cf-connecting-ip', 'x-real-ip']
     return !proxyHeaders.some((h) => Boolean(req.headers[h]))
   }
@@ -129,11 +158,11 @@ export class AuthManager {
       expiresAt: new Date(now.getTime() + DEVICE_TTL_MS).toISOString(),
       lastSeenAt: now.toISOString(),
       approved: autoApprove,
-      token,
+      tokenHash: sha256Hex(token),
     }
     this.store.devices.push(stored)
     this.save()
-    const { token: _t, ...pub } = stored
+    const { tokenHash: _h, token: _t, ...pub } = stored
     return { device: pub, token }
   }
 
@@ -148,39 +177,42 @@ export class AuthManager {
   checkDeviceApproval(token: string | undefined): { found: boolean; approved: boolean; deviceId?: string } {
     if (!token) return { found: false, approved: false }
     if (safeEqual(token, this.store.lanToken)) return { found: true, approved: true }
+    const hash = sha256Hex(token)
     const now = Date.now()
     for (const dev of this.store.devices) {
-      if (Date.parse(dev.expiresAt) > now && safeEqual(token, dev.token)) {
+      if (Date.parse(dev.expiresAt) > now && safeEqual(hash, dev.tokenHash)) {
         return { found: true, approved: dev.approved, deviceId: dev.deviceId }
       }
     }
     return { found: false, approved: false }
   }
 
-  issueWsTicket(): { ticket: string; expiresAt: string } {
+  issueWsTicket(deviceId?: string): { ticket: string; expiresAt: string } {
     const now = Date.now()
-    for (const [k, exp] of this.wsTickets) {
-      if (exp <= now) this.wsTickets.delete(k)
+    for (const [k, entry] of this.wsTickets) {
+      if (entry.expiresAtMs <= now) this.wsTickets.delete(k)
     }
     const ticket = `wst_${randomBytes(20).toString('base64url')}`
-    const exp = now + WS_TICKET_TTL_MS
-    this.wsTickets.set(ticket, exp)
-    return { ticket, expiresAt: new Date(exp).toISOString() }
+    const expiresAtMs = now + WS_TICKET_TTL_MS
+    this.wsTickets.set(ticket, { expiresAtMs, deviceId })
+    return { ticket, expiresAt: new Date(expiresAtMs).toISOString() }
   }
 
-  consumeWsTicket(ticket: string | undefined): boolean {
-    if (!ticket) return false
-    const exp = this.wsTickets.get(ticket)
+  consumeWsTicket(ticket: string | undefined): { ok: boolean; deviceId?: string } {
+    if (!ticket) return { ok: false }
+    const entry = this.wsTickets.get(ticket)
     this.wsTickets.delete(ticket)
-    return typeof exp === 'number' && exp > Date.now()
+    if (!entry || entry.expiresAtMs <= Date.now()) return { ok: false }
+    return { ok: true, deviceId: entry.deviceId }
   }
 
   verifyToken(token: string | undefined): { ok: boolean; deviceId?: string; isLan?: boolean } {
     if (!token) return { ok: false }
     if (safeEqual(token, this.store.lanToken)) return { ok: true, isLan: true }
+    const hash = sha256Hex(token)
     const now = Date.now()
     for (const dev of this.store.devices) {
-      if (dev.approved && Date.parse(dev.expiresAt) > now && safeEqual(token, dev.token)) {
+      if (dev.approved && Date.parse(dev.expiresAt) > now && safeEqual(hash, dev.tokenHash)) {
         dev.lastSeenAt = new Date(now).toISOString()
         return { ok: true, deviceId: dev.deviceId }
       }
@@ -194,20 +226,30 @@ export class AuthManager {
     return undefined
   }
 
-  isAuthorized(req: IncomingMessage): boolean {
-    if (this.isDirectLoopback(req)) return true
-    return this.verifyToken(this.extractToken(req)).ok
+  authorizeRequest(req: IncomingMessage): { ok: boolean; deviceId?: string; isLoopback?: boolean } {
+    if (this.isDirectLoopback(req)) return { ok: true, isLoopback: true }
+    const v = this.verifyToken(this.extractToken(req))
+    return v.ok ? { ok: true, deviceId: v.deviceId } : { ok: false }
   }
 
-  isWsAuthorized(req: IncomingMessage, url: URL): boolean {
-    if (this.isDirectLoopback(req)) return true
-    if (this.verifyToken(this.extractToken(req)).ok) return true
+  isAuthorized(req: IncomingMessage): boolean {
+    return this.authorizeRequest(req).ok
+  }
+
+  authorizeWs(req: IncomingMessage, url: URL): { ok: boolean; deviceId?: string } {
+    if (this.isDirectLoopback(req)) return { ok: true }
+    const v = this.verifyToken(this.extractToken(req))
+    if (v.ok) return { ok: true, deviceId: v.deviceId }
     const ticket = url.searchParams.get('ticket') || undefined
     return this.consumeWsTicket(ticket)
   }
 
+  isWsAuthorized(req: IncomingMessage, url: URL): boolean {
+    return this.authorizeWs(req, url).ok
+  }
+
   listDevices(): PairedDevice[] {
-    return this.store.devices.map(({ token: _t, ...rest }) => rest)
+    return this.store.devices.map(({ tokenHash: _h, token: _t, ...rest }) => rest)
   }
 
   revokeDevice(deviceId: string): boolean {

@@ -14,19 +14,34 @@ import {
 interface Props {
   client: ApiClient | null
   info: HubInfoResponse | null
+  hosts: HostProfile[]
+  activeHostId: string | null
   onAddHost: (host: HostProfile) => void
+  onSelectHost: (id: string) => void
+  onRemoveHost: (id: string) => void
   onRefreshInfo: () => void
   onClose: () => void
 }
 
-export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }: Props) {
+export function ConnectModal({
+  client,
+  info,
+  hosts,
+  activeHostId,
+  onAddHost,
+  onSelectHost,
+  onRemoveHost,
+  onRefreshInfo,
+  onClose,
+}: Props) {
   const [qrDataUrl, setQrDataUrl] = useState('')
   const [lanToken, setLanToken] = useState('')
   const [devices, setDevices] = useState<PairedDevice[]>([])
   const [manualUrl, setManualUrl] = useState('')
   const [manualToken, setManualToken] = useState('')
   const [tunnelToken, setTunnelToken] = useState('')
-  const [dutyRunning, setDutyRunning] = useState(false)
+  const [tunnelPublicUrl, setTunnelPublicUrl] = useState('')
+  const [dutyStatus, setDutyStatus] = useState<{ running: boolean; lastPollAt?: number; lastError?: string }>({ running: false })
   const [pendingHost, setPendingHost] = useState<HostProfile | null>(null)
   const [msg, setMsg] = useState('')
   const native = isNativeAndroid()
@@ -48,7 +63,10 @@ export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }
       return () => clearInterval(t)
     }
     if (native) {
-      void getAndroidDutyStatus().then((s) => setDutyRunning(s.running))
+      const loadDuty = () => void getAndroidDutyStatus().then(setDutyStatus)
+      loadDuty()
+      const t = setInterval(loadDuty, 3000)
+      return () => clearInterval(t)
     }
   }, [client, native])
 
@@ -121,6 +139,30 @@ export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }
 
           {native ? (
             <>
+              {hosts.length > 0 && (
+                <div className="card">
+                  <div style={{ fontWeight: 600, marginBottom: 8 }}>已保存电脑 ({hosts.length})</div>
+                  {hosts.map((h) => {
+                    const isCur = h.id === activeHostId
+                    return (
+                      <div key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>
+                            {isCur ? '🟢 ' : ''}{h.name}
+                          </div>
+                          <div className="mono muted" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {h.url}{h.fallbackUrl ? ` · 备:${h.fallbackUrl}` : ''}
+                          </div>
+                        </div>
+                        {!isCur && (
+                          <button className="btn sm primary" onClick={() => { onSelectHost(h.id); onClose() }}>切换</button>
+                        )}
+                        <button className="btn sm danger" onClick={() => onRemoveHost(h.id)}>删除</button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
               <div className="card">
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>扫码配对电脑</div>
                 <button
@@ -151,27 +193,36 @@ export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }
               {client && (
                 <div className="card">
                   <div style={{ fontWeight: 600, marginBottom: 6 }}>免 GMS 后台通知值守（支持国产 ROM）</div>
-                  <div className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
-                    状态：{dutyRunning ? '🟢 正在值守（25 秒长轮询）' : '⚪ 未开启'}
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                    状态：{dutyStatus.running ? '🟢 正在值守（25 秒长轮询）' : '⚪ 未开启'}
+                    {dutyStatus.lastPollAt ? ` · 最近心跳 ${new Date(dutyStatus.lastPollAt).toLocaleTimeString()}` : ''}
                   </div>
+                  {dutyStatus.lastError && (
+                    <div className="pill red" style={{ marginBottom: 8 }}>⚠️ {dutyStatus.lastError}</div>
+                  )}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <button
                       className="btn sm primary"
                       onClick={async () => {
-                        await client.put('/api/push/register', { pullToken: client.host.pullToken })
-                        const ok = await startAndroidDuty({
-                          serverUrl: client.host.url,
-                          authToken: client.host.token,
-                          pullToken: client.host.pullToken,
-                          hostName: client.host.name,
-                        })
-                        setDutyRunning(ok)
-                        setMsg(ok ? '已开启通知栏值守服务' : '启动值守服务失败')
+                        try {
+                          await client.put('/api/push/register', { pullToken: client.host.pullToken })
+                          const res = await startAndroidDuty({
+                            serverUrl: client.host.url,
+                            fallbackUrl: client.host.fallbackUrl,
+                            authToken: client.host.token,
+                            pullToken: client.host.pullToken,
+                            hostName: client.host.name,
+                          })
+                          setDutyStatus((prev) => ({ ...prev, running: res.ok, lastError: res.error }))
+                          setMsg(res.ok ? '已开启通知栏值守服务' : (res.error || '启动值守服务失败'))
+                        } catch (err) {
+                          setMsg(err instanceof Error ? err.message : '开启值守失败')
+                        }
                       }}
                     >
                       开启值守
                     </button>
-                    <button className="btn sm" onClick={async () => { await stopAndroidDuty(); setDutyRunning(false) }}>停止</button>
+                    <button className="btn sm" onClick={async () => { await stopAndroidDuty(); setDutyStatus({ running: false }) }}>停止</button>
                     <button className="btn sm" onClick={() => void requestAndroidBatteryExemption()}>允许后台运行</button>
                     <button className="btn sm" onClick={() => void client.post('/api/push/test').then(() => setMsg('已发送测试通知'))}>发测试通知</button>
                   </div>
@@ -226,11 +277,23 @@ export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }
               <div className="card">
                 <div style={{ fontWeight: 600, marginBottom: 6 }}>Cloudflare Tunnel 外出穿透（可选）</div>
                 <input className="input" placeholder="留空使用免账号快速隧道，或填入 Named Tunnel Token" value={tunnelToken} onChange={(e) => setTunnelToken(e.target.value)} style={{ marginBottom: 8 }} />
+                {tunnelToken.trim() && (
+                  <input
+                    className="input"
+                    placeholder="绑定的公网域名（如 https://agy.example.com，将写入二维码）"
+                    value={tunnelPublicUrl}
+                    onChange={(e) => setTunnelPublicUrl(e.target.value)}
+                    style={{ marginBottom: 8 }}
+                  />
+                )}
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button className="btn sm primary" onClick={async () => {
                     if (!client) return
                     setMsg('正在启动 Cloudflare 隧道…')
-                    const res = await client.post<{ status: string; url?: string; error?: string }>('/api/tunnel/start', { token: tunnelToken.trim() || undefined })
+                    const res = await client.post<{ status: string; url?: string; error?: string }>('/api/tunnel/start', {
+                      token: tunnelToken.trim() || undefined,
+                      publicUrl: tunnelPublicUrl.trim() || undefined,
+                    })
                     setMsg(res.url ? `外网隧道已就绪: ${res.url}` : res.error || res.status)
                     onRefreshInfo()
                   }}>开启外网穿透</button>

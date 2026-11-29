@@ -1,13 +1,21 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 
 export interface AgyDutyPluginApi {
-  startDuty(opts: { serverUrl: string; authToken: string; pullToken: string; hostName: string }): Promise<{ ok: boolean }>
+  startDuty(opts: {
+    serverUrl: string
+    fallbackUrl?: string
+    authToken: string
+    pullToken: string
+    hostName: string
+  }): Promise<{ ok: boolean; error?: string }>
   stopDuty(): Promise<{ ok: boolean }>
   getDutyStatus(): Promise<{ running: boolean; lastPollAt?: number; lastError?: string }>
   scanQrCode(): Promise<{ content?: string; cancelled?: boolean }>
   requestBatteryExemption(): Promise<{ requested: boolean }>
   getLaunchSession(): Promise<{ sessionId?: string }>
+  exitApp(): Promise<{ ok: boolean }>
   addListener(eventName: 'notificationTap', cb: (data: { sessionId: string }) => void): Promise<{ remove: () => void }>
+  addListener(eventName: 'backButton', cb: () => void): Promise<{ remove: () => void }>
 }
 
 const AgyDuty = registerPlugin<AgyDutyPluginApi>('AgyDuty')
@@ -18,16 +26,17 @@ export function isNativeAndroid(): boolean {
 
 export async function startAndroidDuty(opts: {
   serverUrl: string
+  fallbackUrl?: string
   authToken: string
   pullToken: string
   hostName: string
-}): Promise<boolean> {
-  if (!isNativeAndroid()) return false
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isNativeAndroid()) return { ok: false, error: '仅安卓客户端支持后台值守' }
   try {
     const res = await AgyDuty.startDuty(opts)
-    return Boolean(res.ok)
-  } catch {
-    return false
+    return { ok: Boolean(res.ok), error: res.error }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : '启动值守服务失败' }
   }
 }
 
@@ -68,4 +77,19 @@ export async function subscribeNotificationTap(onSession: (sessionId: string) =>
   } catch {
     return () => {}
   }
+}
+
+export async function subscribeBackButton(onBack: () => void): Promise<() => void> {
+  if (!isNativeAndroid()) return () => {}
+  try {
+    const handle = await AgyDuty.addListener('backButton', () => onBack())
+    return () => handle.remove()
+  } catch {
+    return () => {}
+  }
+}
+
+export async function exitAndroidApp(): Promise<void> {
+  if (!isNativeAndroid()) return
+  try { await AgyDuty.exitApp() } catch { /* ignore */ }
 }

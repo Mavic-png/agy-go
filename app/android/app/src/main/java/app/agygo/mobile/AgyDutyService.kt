@@ -26,9 +26,11 @@ class AgyDutyService : Service() {
         const val CHANNEL_ERRORS = "agy-errors"
         const val ONGOING_ID = 1001
         const val EXTRA_SESSION_ID = "agy_session_id"
+        const val ACTION_RELOAD = "app.agygo.mobile.ACTION_RELOAD"
     }
 
     @Volatile private var active = false
+    @Volatile private var currentConn: HttpURLConnection? = null
     private var worker: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -46,6 +48,9 @@ class AgyDutyService : Service() {
         } else {
             startForeground(ONGOING_ID, ongoing)
         }
+        if (active && intent?.action == ACTION_RELOAD) {
+            stopPoller()
+        }
         if (!active) {
             active = true
             DutyStore.running = true
@@ -57,11 +62,17 @@ class AgyDutyService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() {
+    private fun stopPoller() {
         active = false
-        DutyStore.running = false
+        try { currentConn?.disconnect() } catch (_: Exception) {}
+        currentConn = null
         worker?.interrupt()
         worker = null
+    }
+
+    override fun onDestroy() {
+        stopPoller()
+        DutyStore.running = false
         super.onDestroy()
     }
 
@@ -92,13 +103,19 @@ class AgyDutyService : Service() {
         var backoffMs = 2000L
         var ackIds = mutableListOf<String>()
         val seenIds = LinkedHashSet<String>()
+        var urlIndex = 0
 
         while (active && !Thread.currentThread().isInterrupted) {
             val cfg = DutyStore.load(this)
             if (cfg == null || !cfg.enabled) break
+            val endpoints = listOf(cfg.serverUrl.trimEnd('/'), cfg.fallbackUrl.trimEnd('/'))
+                .filter { it.startsWith("http://") || it.startsWith("https://") }
+                .distinct()
+            if (endpoints.isEmpty()) break
+            val baseUrl = endpoints[urlIndex % endpoints.size]
             var conn: HttpURLConnection? = null
             try {
-                val url = URL("${cfg.serverUrl.trimEnd('/')}/api/push/pull")
+                val url = URL("$baseUrl/api/push/pull")
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 8_000
@@ -109,6 +126,7 @@ class AgyDutyService : Service() {
                         setRequestProperty("Authorization", "Bearer ${cfg.authToken}")
                     }
                 }
+                currentConn = conn
                 val body = JSONObject().put("pullToken", cfg.pullToken)
                 if (ackIds.isNotEmpty()) body.put("ackIds", JSONArray(ackIds))
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
@@ -134,7 +152,7 @@ class AgyDutyService : Service() {
                     DutyStore.lastError = null
                     backoffMs = 2000L
                 } else if (code == 404) {
-                    reRegisterPush(cfg)
+                    reRegisterPush(baseUrl, cfg)
                     Thread.sleep(2000L)
                 } else if (code == 401) {
                     DutyStore.lastError = "授权已失效，请重新扫码配对"
@@ -147,20 +165,27 @@ class AgyDutyService : Service() {
             } catch (e: InterruptedException) {
                 break
             } catch (e: Exception) {
+                if (!active) break
                 DutyStore.lastError = e.message ?: "网络断开"
-                try { Thread.sleep(backoffMs) } catch (_: InterruptedException) { break }
-                backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+                if (endpoints.size > 1) {
+                    urlIndex = (urlIndex + 1) % endpoints.size
+                    try { Thread.sleep(800L) } catch (_: InterruptedException) { break }
+                } else {
+                    try { Thread.sleep(backoffMs) } catch (_: InterruptedException) { break }
+                    backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+                }
             } finally {
+                if (currentConn === conn) currentConn = null
                 conn?.disconnect()
             }
         }
         DutyStore.running = false
     }
 
-    private fun reRegisterPush(cfg: DutyConfig) {
+    private fun reRegisterPush(baseUrl: String, cfg: DutyConfig) {
         var conn: HttpURLConnection? = null
         try {
-            val url = URL("${cfg.serverUrl.trimEnd('/')}/api/push/register")
+            val url = URL("$baseUrl/api/push/register")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "PUT"
                 connectTimeout = 5_000

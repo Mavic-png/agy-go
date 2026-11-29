@@ -59,12 +59,41 @@ export function DiffModal({ client, sessionId, onClose }: Props) {
               <span className="mono" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.path}</span>
             </div>
           ))}
-          {selected && (
-            <div>
-              <div className="mono muted" style={{ fontSize: 12, marginBottom: 8 }}>{selected}</div>
-              <div className="code-box" style={{ fontSize: 11.5 }}>{diffText}</div>
-            </div>
-          )}
+          {selected && (() => {
+            const lines = diffText.split('\n')
+            let added = 0
+            let removed = 0
+            for (const l of lines) {
+              if (l.startsWith('+') && !l.startsWith('+++')) added++
+              else if (l.startsWith('-') && !l.startsWith('---')) removed++
+            }
+            return (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <div className="mono muted" style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{selected}</div>
+                  {(added > 0 || removed > 0) && (
+                    <span className="pill mono">
+                      <span style={{ color: 'var(--green)' }}>+{added}</span>
+                      <span>/</span>
+                      <span style={{ color: 'var(--red)' }}>-{removed}</span>
+                    </span>
+                  )}
+                </div>
+                <div className="code-box" style={{ fontSize: 11.5, padding: 0, whiteSpace: 'pre', overflowX: 'auto' }}>
+                  {lines.map((line, i) => {
+                    const cls = line.startsWith('@@')
+                      ? 'diff-hunk'
+                      : line.startsWith('+') && !line.startsWith('+++')
+                        ? 'diff-add'
+                        : line.startsWith('-') && !line.startsWith('---')
+                          ? 'diff-del'
+                          : ''
+                    return <div key={i} className={`diff-line ${cls}`}>{line || ' '}</div>
+                  })}
+                </div>
+              </div>
+            )
+          })()}
         </div>
       </div>
     </div>

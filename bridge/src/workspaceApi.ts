@@ -4,6 +4,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { GitFileChange } from '@agy-go/protocol'
+import { DATA_DIR } from './config.js'
 
 function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
   return new Promise((resolveDone) => {
@@ -25,10 +26,25 @@ function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: str
   })
 }
 
-const SENSITIVE_SEGMENT_RE = /^(\.ssh|\.gemini|\.aws|\.gnupg|\.kube|\.azure|\.docker|appdata|\$recycle\.bin|system volume information)$/i
+const SENSITIVE_SEGMENT_RE = /^(\.agy-go|\.ssh|\.gemini|\.aws|\.gnupg|\.kube|\.azure|\.docker|\.config|\.npmrc|\.pypirc|\.netrc|\.git-credentials|auth\.json|appdata|\$recycle\.bin|system volume information)$/i
+const SAFE_ENV_TEMPLATE_RE = /^\.env\.(example|sample|template|dist)$/i
 
-function isSensitivePath(target: string): boolean {
-  return target.split(/[\\/]+/).some((seg) => seg && SENSITIVE_SEGMENT_RE.test(seg))
+export function isSensitivePath(target: string): boolean {
+  const normTarget = resolve(target)
+  const normDataDir = resolve(DATA_DIR)
+  const dataPrefix = normDataDir.endsWith(sep) ? normDataDir : `${normDataDir}${sep}`
+  if (
+    normTarget.toLowerCase() === normDataDir.toLowerCase() ||
+    normTarget.toLowerCase().startsWith(dataPrefix.toLowerCase())
+  ) {
+    return true
+  }
+  return target.split(/[\\/]+/).some((seg) => {
+    if (!seg) return false
+    if (SENSITIVE_SEGMENT_RE.test(seg)) return true
+    if (/^\.env($|\.)/i.test(seg) && !SAFE_ENV_TEMPLATE_RE.test(seg)) return true
+    return false
+  })
 }
 
 export async function listDirectory(targetPath?: string): Promise<{
@@ -51,7 +67,7 @@ export async function listDirectory(targetPath?: string): Promise<{
   }
   const raw = await readdir(current, { withFileTypes: true })
   const entries = raw
-    .filter((d) => !d.name.startsWith('$') && d.name !== 'node_modules' && d.name !== '.git' && !SENSITIVE_SEGMENT_RE.test(d.name))
+    .filter((d) => !d.name.startsWith('$') && d.name !== 'node_modules' && d.name !== '.git' && !isSensitivePath(join(current, d.name)))
     .map((d) => ({ name: d.name, path: join(current, d.name), isDir: d.isDirectory() }))
     .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))
     .slice(0, 200)
@@ -60,23 +76,54 @@ export async function listDirectory(targetPath?: string): Promise<{
   return { current, parent, entries }
 }
 
-export async function getGitSummary(cwd: string): Promise<{ isGit: boolean; branch: string | null; changes: GitFileChange[] }> {
-  const b = await runGit(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])
-  if (!b.ok) return { isGit: false, branch: null, changes: [] }
-  const st = await runGit(cwd, ['status', '--porcelain'])
+function unquoteGitPath(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+  }
+  return trimmed
+}
+
+export function parseGitStatusPorcelain(stdout: string): { branch: string | null; changes: GitFileChange[] } {
+  let branch: string | null = null
   const changes: GitFileChange[] = []
-  for (const line of st.stdout.split('\n')) {
-    if (line.length < 4) continue
-    const x = line[0]!
-    const y = line[1]!
-    const filePath = line.slice(3).trim()
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (!rawLine) continue
+    if (rawLine.startsWith('## ')) {
+      const header = rawLine.slice(3).trim()
+      const unborn = header.match(/^(?:No commits yet on|Initial commit on)\s+(.+)$/i)
+      if (unborn) {
+        branch = unborn[1]!.trim()
+      } else if (header.startsWith('HEAD')) {
+        branch = 'HEAD'
+      } else {
+        branch = header.split('...')[0]!.split(/\s+/)[0]!.trim() || null
+      }
+      continue
+    }
+    if (rawLine.length < 4) continue
+    const x = rawLine[0]!
+    const y = rawLine[1]!
+    let filePath = rawLine.slice(3).trim()
+    if ((x === 'R' || x === 'C' || y === 'R' || y === 'C') && filePath.includes(' -> ')) {
+      filePath = filePath.split(' -> ').pop()!.trim()
+    }
+    filePath = unquoteGitPath(filePath)
+    if (!filePath || isSensitivePath(filePath)) continue
     changes.push({
       path: filePath,
       status: (x !== ' ' && x !== '?' ? x : y).trim() || 'M',
       staged: x !== ' ' && x !== '?',
     })
   }
-  return { isGit: true, branch: b.stdout.trim() || null, changes }
+  return { branch, changes }
+}
+
+export async function getGitSummary(cwd: string): Promise<{ isGit: boolean; branch: string | null; changes: GitFileChange[] }> {
+  const st = await runGit(cwd, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-b'])
+  if (!st.ok) return { isGit: false, branch: null, changes: [] }
+  const { branch, changes } = parseGitStatusPorcelain(st.stdout)
+  return { isGit: true, branch, changes }
 }
 
 export async function getGitFileDiff(cwd: string, relPath: string): Promise<string> {
@@ -92,9 +139,9 @@ export async function getGitFileDiff(cwd: string, relPath: string): Promise<stri
   } catch {
     // Deleted/untracked file may not exist on disk; still allow git diff for tracked deletions
   }
-  const unstaged = await runGit(rootReal, ['diff', '--', relPath])
+  const unstaged = await runGit(rootReal, ['-c', 'core.quotepath=false', 'diff', '--', relPath])
   if (unstaged.stdout.trim()) return unstaged.stdout
-  const staged = await runGit(rootReal, ['diff', '--cached', '--', relPath])
+  const staged = await runGit(rootReal, ['-c', 'core.quotepath=false', 'diff', '--cached', '--', relPath])
   if (staged.stdout.trim()) return staged.stdout
   try {
     const info = await stat(targetAbs)

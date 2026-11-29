@@ -1,4 +1,4 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
+import { chmodSync, mkdirSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { homedir, hostname, networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -21,10 +21,13 @@ export function readJsonFile<T>(filePath: string, fallback: T): T {
   }
 }
 
-export function writeJsonAtomic(filePath: string, data: unknown): void {
+export function writeJsonAtomic(filePath: string, data: unknown, mode?: number): void {
   ensureDataDirs()
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
+  writeFileSync(tmp, JSON.stringify(data, null, 2), mode ? { encoding: 'utf8', mode } : 'utf8')
+  if (mode) {
+    try { chmodSync(tmp, mode) } catch { /* Windows ignores POSIX chmod */ }
+  }
   renameSync(tmp, filePath)
 }
 

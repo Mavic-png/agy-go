@@ -1,15 +1,19 @@
 import { useState } from 'react'
 import type { HubInfoResponse, OfficialConversationSummary, ProjectSummary, SessionSummary } from '@agy-go/protocol'
+import type { HostProfile } from '../lib/connection'
 
 interface Props {
   hiddenOnMobile: boolean
   hostName: string
+  hosts: HostProfile[]
+  activeHostId: string | null
   info: HubInfoResponse | null
   sessions: SessionSummary[]
   projects: ProjectSummary[]
   officials: OfficialConversationSummary[]
   activeTab: 'sync' | 'official'
   selectedId: string | null
+  onSelectHost: (id: string) => void
   onTabChange: (t: 'sync' | 'official') => void
   onSelectSession: (s: SessionSummary) => void
   onSelectOfficial: (c: OfficialConversationSummary) => void
@@ -68,9 +72,23 @@ export function Sidebar(p: Props) {
   return (
     <aside className={`sidebar ${p.hiddenOnMobile ? 'mobile-hidden' : ''}`}>
       <div className="topbar">
-        <div className="topbar-title">
-          <span style={{ color: 'var(--brand)', marginRight: 6 }}>●</span>
-          {p.info?.hostName || p.hostName}
+        <div className="topbar-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ color: 'var(--brand)' }}>●</span>
+          {p.hosts.length > 1 ? (
+            <select
+              className="pill"
+              style={{ maxWidth: 155 }}
+              value={p.activeHostId || ''}
+              onChange={(e) => e.target.value && p.onSelectHost(e.target.value)}
+              aria-label="切换电脑主机"
+            >
+              {p.hosts.map((h) => (
+                <option key={h.id} value={h.id}>{h.name}</option>
+              ))}
+            </select>
+          ) : (
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.info?.hostName || p.hostName}</span>
+          )}
         </div>
         <button className="btn sm" onClick={p.onOpenConnect}>连接</button>
         <button className="btn sm primary" onClick={p.onNewTask}>+ 新建</button>

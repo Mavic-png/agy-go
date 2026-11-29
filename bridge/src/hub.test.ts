@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseTranscriptLines } from './agyTranscript.js'
+import { isLoopbackHostHeader } from './auth.js'
 import { PushQueueManager } from './pushQueue.js'
-import { listDirectory, getGitFileDiff } from './workspaceApi.js'
+import { listDirectory, getGitFileDiff, isSensitivePath, parseGitStatusPorcelain } from './workspaceApi.js'
 
 describe('bridge core modules', () => {
   it('parses official Antigravity 2.0 transcript JSONL accurately', () => {
@@ -66,5 +67,44 @@ describe('bridge core modules', () => {
     assert.equal(await getGitFileDiff(cwd, join(homedir(), '.ssh', 'id_rsa')), '')
     assert.equal(await getGitFileDiff(cwd, '.ssh/config'), '')
     assert.equal(await getGitFileDiff(cwd, '.gemini/settings.json'), '')
+    assert.equal(await getGitFileDiff(cwd, '.agy-go/auth.json'), '')
+    assert.equal(await getGitFileDiff(cwd, '.env'), '')
+  })
+
+  it('blocks credential files while permitting safe .env.example templates', () => {
+    assert.equal(isSensitivePath(join(homedir(), '.agy-go', 'auth.json')), true)
+    assert.equal(isSensitivePath('/repo/.env'), true)
+    assert.equal(isSensitivePath('/repo/.env.local'), true)
+    assert.equal(isSensitivePath('/repo/.npmrc'), true)
+    assert.equal(isSensitivePath('/repo/.git-credentials'), true)
+    assert.equal(isSensitivePath('/repo/.env.example'), false)
+  })
+
+  it('validates loopback Host headers against DNS rebinding', () => {
+    assert.equal(isLoopbackHostHeader('127.0.0.1:17480'), true)
+    assert.equal(isLoopbackHostHeader('localhost:17480'), true)
+    assert.equal(isLoopbackHostHeader('[::1]:17480'), true)
+    assert.equal(isLoopbackHostHeader('evil.example:17480'), false)
+    assert.equal(isLoopbackHostHeader(undefined), false)
+  })
+
+  it('parses unborn repos, non-ASCII filenames, and renames from git status porcelain', () => {
+    const raw = [
+      '## No commits yet on main',
+      'A  docs/设计说明.md',
+      'R  src/old.ts -> src/new.ts',
+      '?? .env',
+      ' M app/src/App.tsx',
+    ].join('\n')
+    const parsed = parseGitStatusPorcelain(raw)
+    assert.equal(parsed.branch, 'main')
+    assert.deepEqual(
+      parsed.changes.map((c) => [c.status, c.path, c.staged]),
+      [
+        ['A', 'docs/设计说明.md', true],
+        ['R', 'src/new.ts', true],
+        ['M', 'app/src/App.tsx', false],
+      ],
+    )
   })
 })

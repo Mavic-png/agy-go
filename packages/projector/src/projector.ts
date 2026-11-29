@@ -62,6 +62,7 @@ export function applyEvent(state: SessionViewState, envelope: EventEnvelope): Se
         title: event.title || base.title,
         model: event.model ?? base.model,
         effort: event.effort ?? base.effort,
+        availableEfforts: event.availableEfforts ?? base.availableEfforts,
         permissionMode: event.permissionMode,
         capabilities: event.capabilities,
         status: base.status === 'starting' ? 'idle' : base.status,

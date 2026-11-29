@@ -16,6 +16,7 @@ data class DutyConfig(
     val pullToken: String,
     val hostName: String,
     val enabled: Boolean,
+    val fallbackUrl: String = "",
 )
 
 object DutyStore {
@@ -79,6 +80,7 @@ object DutyStore {
     fun save(ctx: Context, cfg: DutyConfig) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString("serverUrl", cfg.serverUrl)
+            .putString("fallbackUrl", cfg.fallbackUrl)
             .putString("authToken", encrypt(cfg.authToken))
             .putString("pullToken", encrypt(cfg.pullToken))
             .putString("hostName", cfg.hostName)
@@ -97,6 +99,7 @@ object DutyStore {
             pullToken = pull,
             hostName = sp.getString("hostName", "我的电脑") ?: "我的电脑",
             enabled = sp.getBoolean("enabled", false),
+            fallbackUrl = sp.getString("fallbackUrl", "")?.trim().orEmpty(),
         )
     }
 

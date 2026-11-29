@@ -20,6 +20,30 @@ try {
   assert.equal(info.agy.installed, true)
   assert.equal(info.allowBypassPermissions, false)
 
+  // Verify CSRF / Origin / Content-Type / CSWSH protections
+  const evilOriginRes = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ title: 'csrf-origin' }),
+  })
+  assert.equal(evilOriginRes.status, 403)
+
+  const simpleCsrfRes = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ title: 'csrf-plain' }),
+  })
+  assert.equal(simpleCsrfRes.status, 415)
+
+  const evilWsStatus = await new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${handle.port}/ws/global`, {
+      headers: { Origin: 'https://evil.example' },
+    })
+    ws.once('unexpected-response', (_req, res) => resolve(res.statusCode))
+    ws.once('open', () => { ws.close(); resolve(200) })
+  })
+  assert.equal(evilWsStatus, 403)
+
   // Verify bypassPermissions is rejected by default
   const bypassRes = await fetch(`${base}/api/sessions`, {
     method: 'POST',
@@ -29,7 +53,9 @@ try {
   assert.equal(bypassRes.status, 403)
 
   // Verify pairing requires PC approval before token grants access
-  const offer = await (await fetch(`${base}/api/pair/offer`, { method: 'POST' })).json()
+  const offer = await (
+    await fetch(`${base}/api/pair/offer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+  ).json()
   const claimed = await (
     await fetch(`${base}/api/pair/claim`, {
       method: 'POST',
@@ -46,7 +72,11 @@ try {
   assert.equal(unapprovedRes.status, 401)
 
   // PC approves device
-  const approveRes = await fetch(`${base}/api/devices/${claimed.device.deviceId}/approve`, { method: 'POST' })
+  const approveRes = await fetch(`${base}/api/devices/${claimed.device.deviceId}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
   assert.equal(approveRes.status, 200)
 
   // Remote query ?token= must be rejected on WS upgrade
@@ -63,7 +93,8 @@ try {
   const { ticket } = await (
     await fetch(`${base}/api/ws-ticket`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${claimed.token}`, 'X-Forwarded-For': '203.0.113.10' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${claimed.token}`, 'X-Forwarded-For': '203.0.113.10' },
+      body: '{}',
     })
   ).json()
   assert.ok(ticket.startsWith('wst_'))
@@ -98,10 +129,40 @@ try {
   assert.equal(replayStatus, 401)
 
   handle.hub.emit(sid, { type: 'user.message', id: 'm1', text: '安全加固同步消息', source: 'mobile' })
+  handle.hub.emit(sid, { type: 'assistant.text.delta', text: 'Hel' })
+  handle.hub.emit(sid, { type: 'assistant.text.delta', text: 'lo!' })
+  handle.hub.emit(sid, { type: 'turn.end', turn: 1, reason: 'completed' })
   await new Promise((r) => setTimeout(r, 120))
   assert.ok(receivedA.some((m) => m.type === 'event' && m.envelope.event.text === '安全加固同步消息'))
   assert.ok(receivedB.some((m) => m.type === 'event' && m.envelope.event.text === '安全加固同步消息'))
-  console.log('✅ All security hardening & dual-WS sync checks PASSED!')
+
+  // Verify delta compaction wrote a single combined assistant.text.delta on disk
+  const diskEvents = handle.hub.store.readEvents(sid)
+  const deltaEvents = diskEvents.filter((e) => e.event.type === 'assistant.text.delta')
+  assert.equal(deltaEvents.length, 1)
+  assert.equal(deltaEvents[0].event.text, 'Hello!')
+
+  // Verify session rename
+  const renameRes = await (
+    await fetch(`${base}/api/sessions/${sid}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '已重命名对话' }),
+    })
+  ).json()
+  assert.equal(renameRes.session.title, '已重命名对话')
+
+  // Verify revoking device immediately closes its active WS connection
+  const wsBClosed = new Promise((resolve) => wsB.once('close', (code) => resolve(code)))
+  const revokeRes = await fetch(`${base}/api/devices/${claimed.device.deviceId}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  assert.equal(revokeRes.status, 200)
+  assert.equal(await wsBClosed, 4001)
+
+  console.log('✅ All security hardening, compaction & dual-WS sync checks PASSED!')
   wsA.close()
   wsB.close()
 } finally {

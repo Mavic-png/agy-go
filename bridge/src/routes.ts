@@ -18,6 +18,7 @@ export interface RouteContext {
   mirror: Agy20Mirror
   push: PushQueueManager
   tunnel: TunnelManager
+  disconnectDevice?: (deviceId: string) => void
 }
 
 export function sendJson(
@@ -82,12 +83,13 @@ export async function handleApiRoute(
     reply(200, status)
     return true
   }
-  if (!ctx.auth.isAuthorized(req)) {
+  const authInfo = ctx.auth.authorizeRequest(req)
+  if (!authInfo.ok) {
     reply(401, { error: '未授权访问，请先扫码配对并在电脑端批准' })
     return true
   }
   if (path === '/api/ws-ticket' && method === 'POST') {
-    reply(200, ctx.auth.issueWsTicket())
+    reply(200, ctx.auth.issueWsTicket(authInfo.deviceId))
     return true
   }
   if (path === '/api/info' && method === 'GET') {
@@ -108,7 +110,7 @@ export async function handleApiRoute(
     reply(200, info)
     return true
   }
-  return handleProtectedRoutes(req, res, url, ctx, readBody, cors)
+  return handleProtectedRoutes(req, res, url, ctx, readBody, cors, authInfo.deviceId)
 }
 
 async function handleProtectedRoutes(
@@ -118,6 +120,7 @@ async function handleProtectedRoutes(
   ctx: RouteContext,
   readBodyFn: <T = Record<string, unknown>>(r: IncomingMessage) => Promise<T>,
   cors: string | null,
+  deviceId?: string,
 ): Promise<boolean> {
   const path = url.pathname
   const method = req.method || 'GET'
@@ -153,13 +156,15 @@ async function handleProtectedRoutes(
   if (path.startsWith('/api/devices/') && method === 'DELETE') {
     if (!requireLocal()) return true
     const id = decodeURIComponent(path.slice('/api/devices/'.length))
-    reply(200, { ok: ctx.auth.revokeDevice(id) })
+    const ok = ctx.auth.revokeDevice(id)
+    if (ok) ctx.disconnectDevice?.(id)
+    reply(200, { ok })
     return true
   }
   if (path === '/api/tunnel/start' && method === 'POST') {
     if (!requireLocal()) return true
-    const body = await readBodyFn<{ token?: string }>(req)
-    reply(200, await ctx.tunnel.start(ctx.port, body.token))
+    const body = await readBodyFn<{ token?: string; publicUrl?: string }>(req)
+    reply(200, await ctx.tunnel.start(ctx.port, body.token, body.publicUrl))
     return true
   }
   if (path === '/api/tunnel/stop' && method === 'POST') {
@@ -171,7 +176,7 @@ async function handleProtectedRoutes(
   if (path === '/api/push/register' && method === 'PUT') {
     const body = await readBodyFn<{ pullToken?: string }>(req)
     if (!body.pullToken) { reply(400, { error: 'missing pullToken' }); return true }
-    ctx.push.register(body.pullToken)
+    ctx.push.register(body.pullToken, deviceId)
     reply(200, { ok: true })
     return true
   }
@@ -258,6 +263,13 @@ async function handleSessionAndMirrorRoutes(
       send(200, { session: summary, events: ctx.hub.getEvents(sid, afterSeq) })
       return true
     }
+    if (!sub && method === 'PATCH') {
+      const body = await readBodyFn<{ title?: string }>(req)
+      const updated = body.title ? ctx.hub.renameSession(sid, body.title) : null
+      if (!updated) { send(400, { error: '标题不能为空' }); return true }
+      send(200, { session: updated })
+      return true
+    }
     if (!sub && method === 'DELETE') {
       send(200, { ok: await ctx.hub.deleteSession(sid) })
       return true
@@ -292,7 +304,10 @@ async function handleSessionAndMirrorRoutes(
       const prompt = await ctx.mirror.buildHandoffPrompt(cid, source)
       if (!prompt) { send(404, { error: '无法读取官方对话内容' }); return true }
       const detail = await ctx.mirror.getTranscript(cid, source)
-      const session = ctx.hub.createSession({ cwd: body.cwd, title: `接力 · ${detail?.summary.title || '官方对话'}` })
+      const session = ctx.hub.createSession({
+        cwd: body.cwd || detail?.summary.cwdHint,
+        title: `接力 · ${detail?.summary.title || '官方对话'}`,
+      })
       void ctx.hub.sendMessage(session.id, prompt, { source: 'mobile' })
       send(201, { session })
       return true

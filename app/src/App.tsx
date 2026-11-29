@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { HubInfoResponse, OfficialConversationSummary, ProjectSummary, SessionSummary } from '@agy-go/protocol'
 import { ApiClient, ReconnectingSocket } from './lib/api'
 import { getActiveHostId, loadHosts, saveHosts, setActiveHostId, type HostProfile } from './lib/connection'
-import { isNativeAndroid, subscribeNotificationTap } from './lib/nativeBridge'
+import {
+  exitAndroidApp,
+  isNativeAndroid,
+  startAndroidDuty,
+  stopAndroidDuty,
+  subscribeBackButton,
+  subscribeNotificationTap,
+} from './lib/nativeBridge'
 import { ChatView } from './components/ChatView'
 import { ConnectModal } from './components/ConnectModal'
 import { NewTaskModal } from './components/NewTaskModal'
@@ -25,6 +32,8 @@ export function App() {
   const [newOpen, setNewOpen] = useState(false)
   const [connectOpen, setConnectOpen] = useState(() => isNativeAndroid() && loadHosts().length === 0)
   const [connError, setConnError] = useState('')
+  const [pendingTapSessionId, setPendingTapSessionId] = useState<string | null>(null)
+  const backStateRef = useRef({ connectOpen: false, newOpen: false, hasDetail: false })
 
   const refreshAll = useCallback(async () => {
     if (!client) return
@@ -39,11 +48,60 @@ export function App() {
       setSessions(s.sessions)
       setProjects(p.projects)
       setOfficials(o.conversations)
+      setSelectedSession((prev) => (prev ? s.sessions.find((x) => x.id === prev.id) ?? prev : null))
       setConnError('')
     } catch (err) {
       setConnError(err instanceof Error ? err.message : '连接电脑失败')
     }
   }, [client])
+
+  useEffect(() => {
+    const unsubTap = subscribeNotificationTap((sid) => {
+      if (sid && sid !== 'test') setPendingTapSessionId(sid)
+    })
+    const unsubBack = subscribeBackButton(() => {
+      const ev = new CustomEvent('agy-go-back', { cancelable: true })
+      window.dispatchEvent(ev)
+      if (ev.defaultPrevented) return
+      const cur = backStateRef.current
+      if (cur.connectOpen) { setConnectOpen(false); return }
+      if (cur.newOpen) { setNewOpen(false); return }
+      if (cur.hasDetail) { setSelectedSession(null); setSelectedOfficial(null); return }
+      void exitAndroidApp()
+    })
+    return () => {
+      void unsubTap.then((fn) => fn())
+      void unsubBack.then((fn) => fn())
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!pendingTapSessionId) return
+    const found = sessions.find((x) => x.id === pendingTapSessionId)
+    if (found) {
+      setSelectedOfficial(null)
+      setActiveTab('sync')
+      setSelectedSession(found)
+      setPendingTapSessionId(null)
+      return
+    }
+    if (!client) return
+    let active = true
+    client
+      .get<{ session: SessionSummary }>(`/api/sessions/${encodeURIComponent(pendingTapSessionId)}`)
+      .then((res) => {
+        if (!active) return
+        setSelectedOfficial(null)
+        setActiveTab('sync')
+        setSelectedSession(res.session)
+        setPendingTapSessionId(null)
+        void refreshAll()
+      })
+      .catch(() => {
+        if (active && sessions.length > 0) setPendingTapSessionId(null)
+      })
+    return () => { active = false }
+  }, [pendingTapSessionId, sessions, client, refreshAll])
 
   useEffect(() => {
     if (!client) return
@@ -52,12 +110,23 @@ export function App() {
       () => client.wsUrlWithTicket('/ws/global'),
       (msg) => { if (msg.type === 'sessions_changed') void refreshAll() },
     )
-    const unsubTap = subscribeNotificationTap((sid) => {
-      const found = sessions.find((x) => x.id === sid)
-      if (found) { setSelectedOfficial(null); setSelectedSession(found) }
-    })
-    return () => { sock.close(); void unsubTap.then((fn) => fn()) }
+    return () => { sock.close() }
   }, [client, refreshAll])
+
+  const syncAndroidDutyForHost = useCallback(async (host: HostProfile) => {
+    if (!isNativeAndroid()) return
+    try {
+      const api = new ApiClient(host)
+      await api.put('/api/push/register', { pullToken: host.pullToken })
+      await startAndroidDuty({
+        serverUrl: host.url,
+        fallbackUrl: host.fallbackUrl,
+        authToken: host.token,
+        pullToken: host.pullToken,
+        hostName: host.name,
+      })
+    } catch { /* user can retry in ConnectModal */ }
+  }, [])
 
   const addHost = (host: HostProfile) => {
     const next = [host, ...hosts.filter((h) => h.url !== host.url)]
@@ -65,21 +134,54 @@ export function App() {
     saveHosts(next)
     setActiveId(host.id)
     setActiveHostId(host.id)
+    setSelectedSession(null)
+    setSelectedOfficial(null)
+    void syncAndroidDutyForHost(host)
+  }
+
+  const selectHost = (id: string) => {
+    const target = hosts.find((h) => h.id === id)
+    if (!target) return
+    setActiveId(target.id)
+    setActiveHostId(target.id)
+    setSelectedSession(null)
+    setSelectedOfficial(null)
+    void syncAndroidDutyForHost(target)
+  }
+
+  const removeHost = (id: string) => {
+    const next = hosts.filter((h) => h.id !== id)
+    setHosts(next)
+    saveHosts(next)
+    const fallback = next[0] ?? null
+    setActiveId(fallback?.id ?? null)
+    if (fallback) {
+      setActiveHostId(fallback.id)
+      void syncAndroidDutyForHost(fallback)
+    } else if (isNativeAndroid()) {
+      void stopAndroidDuty()
+    }
+    setSelectedSession(null)
+    setSelectedOfficial(null)
   }
 
   const hasDetail = Boolean(selectedSession || selectedOfficial)
+  backStateRef.current = { connectOpen, newOpen, hasDetail }
 
   return (
     <div className="app-shell">
       <Sidebar
         hiddenOnMobile={hasDetail}
         hostName={activeHost?.name || '未连接电脑'}
+        hosts={hosts}
+        activeHostId={activeHost?.id ?? null}
         info={info}
         sessions={sessions}
         projects={projects}
         officials={officials}
         activeTab={activeTab}
         selectedId={selectedSession?.id ?? (selectedOfficial ? `${selectedOfficial.source}:${selectedOfficial.id}` : null)}
+        onSelectHost={selectHost}
         onTabChange={setActiveTab}
         onSelectSession={(s) => { setSelectedOfficial(null); setSelectedSession(s) }}
         onSelectOfficial={(c) => { setSelectedSession(null); setSelectedOfficial(c) }}
@@ -99,10 +201,16 @@ export function App() {
             client={client}
             session={selectedSession}
             models={info?.agy.models || []}
+            availableEfforts={info?.agy.availableEfforts || []}
             allowBypass={Boolean(info?.allowBypassPermissions)}
             onBack={() => setSelectedSession(null)}
+            onRename={async (id, title) => {
+              const res = await client.patch<{ session: SessionSummary }>(`/api/sessions/${encodeURIComponent(id)}`, { title })
+              setSelectedSession(res.session)
+              void refreshAll()
+            }}
             onDelete={async (id) => {
-              await client.del(`/api/sessions/${id}`)
+              await client.del(`/api/sessions/${encodeURIComponent(id)}`)
               setSelectedSession(null)
               void refreshAll()
             }}
@@ -148,6 +256,7 @@ export function App() {
           client={client}
           projects={projects}
           models={info?.agy.models || []}
+          availableEfforts={info?.agy.availableEfforts || []}
           allowBypass={Boolean(info?.allowBypassPermissions)}
           onCreated={(s) => { setSelectedOfficial(null); setActiveTab('sync'); setSelectedSession(s); void refreshAll() }}
           onClose={() => setNewOpen(false)}
@@ -157,7 +266,11 @@ export function App() {
         <ConnectModal
           client={client}
           info={info}
+          hosts={hosts}
+          activeHostId={activeHost?.id ?? null}
           onAddHost={addHost}
+          onSelectHost={selectHost}
+          onRemoveHost={removeHost}
           onRefreshInfo={() => void refreshAll()}
           onClose={() => setConnectOpen(false)}
         />

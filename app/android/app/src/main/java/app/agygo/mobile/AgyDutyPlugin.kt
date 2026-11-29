@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
@@ -33,6 +34,16 @@ class AgyDutyPlugin : Plugin() {
                 plugin.notifyListeners("notificationTap", data, true)
             }
         }
+
+        fun dispatchBackPressed(): Boolean {
+            return activeInstance?.handleBackPressed() ?: false
+        }
+    }
+
+    internal fun handleBackPressed(): Boolean {
+        if (!hasListeners("backButton")) return false
+        notifyListeners("backButton", JSObject())
+        return true
     }
 
     override fun load() {
@@ -40,8 +51,15 @@ class AgyDutyPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun exitApp(call: PluginCall) {
+        activity?.finish()
+        call.resolve(JSObject().put("ok", true))
+    }
+
+    @PluginMethod
     fun startDuty(call: PluginCall) {
         val serverUrl = call.getString("serverUrl")?.trim().orEmpty()
+        val fallbackUrl = call.getString("fallbackUrl")?.trim().orEmpty()
         val authToken = call.getString("authToken")?.trim().orEmpty()
         val pullToken = call.getString("pullToken")?.trim().orEmpty()
         val hostName = call.getString("hostName")?.trim().orEmpty().ifEmpty { "我的电脑" }
@@ -53,17 +71,27 @@ class AgyDutyPlugin : Plugin() {
             call.reject("serverUrl must use http:// or https://")
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (fallbackUrl.isNotEmpty() && !fallbackUrl.startsWith("http://") && !fallbackUrl.startsWith("https://")) {
+            call.reject("fallbackUrl must use http:// or https://")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && getPermissionState("notifications") != PermissionState.GRANTED) {
             requestPermissionForAlias("notifications", call, "startDutyAfterPerm")
         } else {
-            doStartDuty(serverUrl, authToken, pullToken, hostName, call)
+            doStartDuty(serverUrl, fallbackUrl, authToken, pullToken, hostName, call)
         }
     }
 
     @com.getcapacitor.annotation.PermissionCallback
     private fun startDutyAfterPerm(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && getPermissionState("notifications") != PermissionState.GRANTED) {
+            DutyStore.lastError = "未授予通知权限，请到系统设置开启 AGY Go 通知"
+            call.resolve(JSObject().put("ok", false).put("error", DutyStore.lastError))
+            return
+        }
         doStartDuty(
             call.getString("serverUrl")?.trim().orEmpty(),
+            call.getString("fallbackUrl")?.trim().orEmpty(),
             call.getString("authToken")?.trim().orEmpty(),
             call.getString("pullToken")?.trim().orEmpty(),
             call.getString("hostName")?.trim().orEmpty().ifEmpty { "我的电脑" },
@@ -71,9 +99,19 @@ class AgyDutyPlugin : Plugin() {
         )
     }
 
-    private fun doStartDuty(serverUrl: String, authToken: String, pullToken: String, hostName: String, call: PluginCall) {
-        DutyStore.save(context, DutyConfig(serverUrl, authToken, pullToken, hostName, true))
-        ContextCompat.startForegroundService(context, Intent(context, AgyDutyService::class.java))
+    private fun doStartDuty(
+        serverUrl: String,
+        fallbackUrl: String,
+        authToken: String,
+        pullToken: String,
+        hostName: String,
+        call: PluginCall,
+    ) {
+        DutyStore.save(context, DutyConfig(serverUrl, authToken, pullToken, hostName, true, fallbackUrl))
+        val intent = Intent(context, AgyDutyService::class.java).apply {
+            action = AgyDutyService.ACTION_RELOAD
+        }
+        ContextCompat.startForegroundService(context, intent)
         call.resolve(JSObject().put("ok", true))
     }
 

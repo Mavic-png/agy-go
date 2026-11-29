@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatRow, SessionViewState } from '@agy-go/projector'
+import { MarkdownText } from './MarkdownText'
 
 function ToolCard({ row }: { row: Extract<ChatRow, { kind: 'tool' }> }) {
   const [open, setOpen] = useState(row.status === 'running' || row.status === 'failed')
@@ -53,60 +54,91 @@ function ThinkingCard({ row }: { row: Extract<ChatRow, { kind: 'thinking' }> }) 
 }
 
 export function MessageList({ state }: { state: SessionViewState }) {
-  const endRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const pinnedRef = useRef(true)
+  const [showScrollBtn, setShowScrollBtn] = useState(false)
+
+  const lastRow = state.rows[state.rows.length - 1]
+  const lastTextLen = lastRow && (lastRow.kind === 'assistant' || lastRow.kind === 'thinking') ? lastRow.text.length : 0
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [state.rows.length, state.rows[state.rows.length - 1]?.kind === 'assistant' ? (state.rows[state.rows.length - 1] as { text: string }).text.length : 0])
+    const el = scrollRef.current
+    if (!el || !pinnedRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [state.rows.length, lastTextLen])
+
+  const handleScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+    const nearBottom = dist < 100
+    pinnedRef.current = nearBottom
+    setShowScrollBtn(!nearBottom)
+  }
+
+  const scrollToBottom = () => {
+    const el = scrollRef.current
+    if (!el) return
+    pinnedRef.current = true
+    setShowScrollBtn(false)
+    el.scrollTop = el.scrollHeight
+  }
 
   return (
-    <div className="scroll">
-      <div className="msg-wrap">
-        {state.plan.length > 0 && (
-          <div className="card" style={{ padding: 10 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>任务计划</div>
-            {state.plan.map((s, i) => (
-              <div key={i} style={{ fontSize: 12.5, display: 'flex', gap: 6, marginBottom: 3 }}>
-                <span>{s.status === 'completed' ? '✅' : s.status === 'in_progress' ? '🔵' : '⬜'}</span>
-                <span>{s.content}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {state.rows.length === 0 && (
-          <div className="muted" style={{ textAlign: 'center', padding: '48px 16px' }}>
-            发送第一句话开始同步对话，电脑和手机会实时同步显示。
-          </div>
-        )}
-        {state.rows.map((row) => {
-          if (row.kind === 'user') {
-            return (
-              <div key={row.id} className="bubble-user">
-                <div style={{ fontSize: 11, opacity: 0.72, marginBottom: 2 }}>
-                  {row.source === 'pc' ? '电脑端' : row.source === 'mobile' ? '手机端' : '系统'}
-                  {row.imageCount ? ` · 附 ${row.imageCount} 张图` : ''}
+    <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <div ref={scrollRef} className="scroll" onScroll={handleScroll}>
+        <div className="msg-wrap">
+          {state.plan.length > 0 && (
+            <div className="card" style={{ padding: 10 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>任务计划</div>
+              {state.plan.map((s, i) => (
+                <div key={i} style={{ fontSize: 12.5, display: 'flex', gap: 6, marginBottom: 3 }}>
+                  <span>{s.status === 'completed' ? '✅' : s.status === 'in_progress' ? '🔵' : '⬜'}</span>
+                  <span>{s.content}</span>
                 </div>
-                {row.text}
-              </div>
-            )
-          }
-          if (row.kind === 'thinking') return <ThinkingCard key={row.id} row={row} />
-          if (row.kind === 'tool') return <ToolCard key={row.id} row={row} />
-          if (row.kind === 'notice') {
-            return (
-              <div key={row.id} className={`pill ${row.level === 'error' ? 'red' : row.level === 'warn' ? 'amber' : ''}`}>
-                {row.message}
-              </div>
-            )
-          }
-          return (
-            <div key={row.id} className="bubble-ai">
-              {row.text}
-              {row.streaming && <span className="muted"> ▍</span>}
+              ))}
             </div>
-          )
-        })}
-        <div ref={endRef} />
+          )}
+          {state.rows.length === 0 && (
+            <div className="muted" style={{ textAlign: 'center', padding: '48px 16px' }}>
+              发送第一句话开始同步对话，电脑和手机会实时同步显示。
+            </div>
+          )}
+          {state.rows.map((row) => {
+            if (row.kind === 'user') {
+              return (
+                <div key={row.id} className="bubble-user">
+                  <div style={{ fontSize: 11, opacity: 0.72, marginBottom: 2 }}>
+                    {row.source === 'pc' ? '电脑端' : row.source === 'mobile' ? '手机端' : '系统'}
+                    {row.imageCount ? ` · 附 ${row.imageCount} 张图` : ''}
+                  </div>
+                  {row.text}
+                </div>
+              )
+            }
+            if (row.kind === 'thinking') return <ThinkingCard key={row.id} row={row} />
+            if (row.kind === 'tool') return <ToolCard key={row.id} row={row} />
+            if (row.kind === 'notice') {
+              return (
+                <div key={row.id} className={`pill ${row.level === 'error' ? 'red' : row.level === 'warn' ? 'amber' : ''}`}>
+                  {row.message}
+                </div>
+              )
+            }
+            return (
+              <div key={row.id} className="bubble-ai">
+                <MarkdownText text={row.text} />
+                {row.streaming && <span className="muted"> ▍</span>}
+              </div>
+            )
+          })}
+        </div>
       </div>
+      {showScrollBtn && (
+        <button className="btn sm primary scroll-bottom-btn" onClick={scrollToBottom}>
+          ↓ 回到底部
+        </button>
+      )}
     </div>
   )
 }

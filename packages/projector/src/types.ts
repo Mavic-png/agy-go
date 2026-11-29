@@ -66,6 +66,7 @@ export interface SessionViewState {
   status: SessionStatus
   model?: string
   effort?: string
+  availableEfforts?: string[]
   permissionMode: PermissionMode
   capabilities?: SessionCapabilities
   commands: SlashCommandInfo[]
