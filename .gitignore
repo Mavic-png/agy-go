@@ -11,3 +11,5 @@ app/android/capacitor-cordova-android-plugins/
 app/android/app/src/main/assets/public/
 app/android/app/src/main/assets/capacitor.config.json
 *.apk
+.env
+agy-go-code.txt

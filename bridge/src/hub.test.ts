@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseTranscriptLines } from './agyTranscript.js'
 import { PushQueueManager } from './pushQueue.js'
-import { listDirectory } from './workspaceApi.js'
+import { listDirectory, getGitFileDiff } from './workspaceApi.js'
 
 describe('bridge core modules', () => {
   it('parses official Antigravity 2.0 transcript JSONL accurately', () => {
@@ -58,5 +58,13 @@ describe('bridge core modules', () => {
   it('blocks sensitive credential directories from remote FS browsing', async () => {
     await assert.rejects(() => listDirectory(join(homedir(), '.ssh')), /禁止/)
     await assert.rejects(() => listDirectory(join(homedir(), '.gemini')), /禁止/)
+  })
+
+  it('rejects path traversal, absolute paths, and sensitive paths in getGitFileDiff', async () => {
+    const cwd = process.cwd()
+    assert.equal(await getGitFileDiff(cwd, '../package.json'), '')
+    assert.equal(await getGitFileDiff(cwd, join(homedir(), '.ssh', 'id_rsa')), '')
+    assert.equal(await getGitFileDiff(cwd, '.ssh/config'), '')
+    assert.equal(await getGitFileDiff(cwd, '.gemini/settings.json'), '')
   })
 })

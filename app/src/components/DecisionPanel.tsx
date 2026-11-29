@@ -10,12 +10,14 @@ interface Props {
 
 export function DecisionPanel({ permissions, questions, onPermission, onQuestion }: Props) {
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({})
+  const [submittedId, setSubmittedId] = useState<string | null>(null)
   if (permissions.length === 0 && questions.length === 0) return null
 
   const perm = permissions[0]
   const qReq = !perm ? questions[0] : undefined
 
   if (perm) {
+    const busy = submittedId === perm.requestId
     return (
       <div style={{ padding: '0 12px 8px' }}>
         <div className="card decision" style={{ marginBottom: 0 }}>
@@ -29,13 +31,14 @@ export function DecisionPanel({ permissions, questions, onPermission, onQuestion
             {perm.options.map((opt) => (
               <button
                 key={opt.optionId}
+                disabled={busy}
                 className={`btn sm ${opt.kind === 'reject' ? 'danger' : opt.kind === 'allow-once' ? 'primary' : ''}`}
-                onClick={() => onPermission(perm.requestId, opt.optionId, false)}
+                onClick={() => { setSubmittedId(perm.requestId); onPermission(perm.requestId, opt.optionId, false) }}
               >
-                {opt.label}
+                {busy ? '提交中…' : opt.label}
               </button>
             ))}
-            <button className="btn sm" onClick={() => onPermission(perm.requestId, undefined, true)}>
+            <button disabled={busy} className="btn sm" onClick={() => { setSubmittedId(perm.requestId); onPermission(perm.requestId, undefined, true) }}>
               取消
             </button>
           </div>
@@ -45,6 +48,7 @@ export function DecisionPanel({ permissions, questions, onPermission, onQuestion
   }
 
   if (qReq) {
+    const busy = submittedId === qReq.requestId
     return (
       <div style={{ padding: '0 12px 8px' }}>
         <div className="card decision" style={{ marginBottom: 0, maxHeight: '42vh', overflowY: 'auto' }}>
@@ -96,17 +100,21 @@ export function DecisionPanel({ permissions, questions, onPermission, onQuestion
           })}
           <div style={{ display: 'flex', gap: 8 }}>
             <button
+              disabled={busy}
               className="btn sm primary"
               onClick={() => {
+                setSubmittedId(qReq.requestId)
                 onQuestion(qReq.requestId, answers, false)
                 setAnswers({})
               }}
             >
-              提交回答
+              {busy ? '提交中…' : '提交回答'}
             </button>
             <button
+              disabled={busy}
               className="btn sm"
               onClick={() => {
+                setSubmittedId(qReq.requestId)
                 onQuestion(qReq.requestId, undefined, true)
                 setAnswers({})
               }}

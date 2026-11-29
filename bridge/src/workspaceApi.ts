@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { GitFileChange } from '@agy-go/protocol'
 
 function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
@@ -45,7 +45,8 @@ export async function listDirectory(targetPath?: string): Promise<{
     return { current: '', parent: null, entries: [{ name: '用户目录', path: homedir(), isDir: true }, ...drives] }
   }
   const current = resolve(targetPath || homedir())
-  if (isSensitivePath(current)) {
+  const currentReal = await realpath(current).catch(() => current)
+  if (isSensitivePath(current) || isSensitivePath(currentReal)) {
     throw new Error('已禁止远程浏览系统或敏感凭据目录')
   }
   const raw = await readdir(current, { withFileTypes: true })
@@ -79,17 +80,26 @@ export async function getGitSummary(cwd: string): Promise<{ isGit: boolean; bran
 }
 
 export async function getGitFileDiff(cwd: string, relPath: string): Promise<string> {
-  if (!relPath || isAbsolute(relPath) || relPath.includes('..')) return ''
-  const unstaged = await runGit(cwd, ['diff', '--', relPath])
+  if (!relPath || isAbsolute(relPath) || relPath.includes('..') || isSensitivePath(relPath)) return ''
+  const rootReal = await realpath(cwd).catch(() => resolve(cwd))
+  const rootPrefix = rootReal.endsWith(sep) ? rootReal : `${rootReal}${sep}`
+  const targetAbs = resolve(rootReal, relPath)
+  if (targetAbs !== rootReal && !targetAbs.startsWith(rootPrefix)) return ''
+  try {
+    const targetReal = await realpath(targetAbs)
+    if (targetReal !== rootReal && !targetReal.startsWith(rootPrefix)) return ''
+    if (isSensitivePath(targetReal)) return ''
+  } catch {
+    // Deleted/untracked file may not exist on disk; still allow git diff for tracked deletions
+  }
+  const unstaged = await runGit(rootReal, ['diff', '--', relPath])
   if (unstaged.stdout.trim()) return unstaged.stdout
-  const staged = await runGit(cwd, ['diff', '--cached', '--', relPath])
+  const staged = await runGit(rootReal, ['diff', '--cached', '--', relPath])
   if (staged.stdout.trim()) return staged.stdout
   try {
-    const abs = resolve(cwd, relPath)
-    if (!abs.startsWith(resolve(cwd))) return ''
-    const info = await stat(abs)
+    const info = await stat(targetAbs)
     if (info.size > 256 * 1024) return '(文件过大，暂不预览)'
-    return await readFile(abs, 'utf8')
+    return await readFile(targetAbs, 'utf8')
   } catch {
     return ''
   }

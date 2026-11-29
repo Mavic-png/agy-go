@@ -17,6 +17,6 @@
     "start:hub": "npm --workspace=@agy-go/bridge run start",
     "dev:hub": "npm --workspace=@agy-go/bridge run dev",
     "dev:app": "npm --workspace=@agy-go/app run dev",
-    "test": "npm --workspace=@agy-go/projector run test && npm --workspace=@agy-go/bridge run test"
+    "test": "npm --workspace=@agy-go/projector run test && npm --workspace=@agy-go/bridge run test && npm --workspace=@agy-go/app run test"
   }
 }
