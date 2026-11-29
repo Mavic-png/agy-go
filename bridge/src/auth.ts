@@ -22,6 +22,7 @@ interface PendingPair {
 const AUTH_FILE = join(DATA_DIR, 'auth.json')
 const PAIR_TTL_MS = 5 * 60_000
 const DEVICE_TTL_MS = 30 * 24 * 60 * 60_000
+const WS_TICKET_TTL_MS = 15_000
 
 function safeEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a)
@@ -29,9 +30,30 @@ function safeEqual(a: string, b: string): boolean {
   return ba.length === bb.length && timingSafeEqual(ba, bb)
 }
 
+export function resolveAllowedCorsOrigin(req: IncomingMessage, tunnelUrl?: string | null): string | null {
+  const origin = req.headers.origin
+  if (!origin || typeof origin !== 'string') return null
+  if (origin === 'capacitor://localhost' || origin === 'http://localhost' || origin === 'https://localhost') {
+    return origin
+  }
+  if (tunnelUrl) {
+    try {
+      if (new URL(origin).origin === new URL(tunnelUrl).origin) return origin
+    } catch { /* ignore */ }
+  }
+  try {
+    const u = new URL(origin)
+    const h = u.hostname
+    if (h === '127.0.0.1' || h === 'localhost' || h === '::1') return origin
+    if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return origin
+  } catch { /* ignore */ }
+  return null
+}
+
 export class AuthManager {
   private store: AuthStore
   private pendingPairs = new Map<string, PendingPair>()
+  private wsTickets = new Map<string, number>()
 
   constructor() {
     const loaded = readJsonFile<Partial<AuthStore>>(AUTH_FILE, {})
@@ -89,7 +111,7 @@ export class AuthManager {
     pairSecret: string,
     name: string,
     platform: PairedDevice['platform'],
-    autoApprove = true,
+    autoApprove = false,
   ): { device: PairedDevice; token: string } | null {
     const pending = this.pendingPairs.get(pairSecret)
     if (!pending || pending.expiresAtMs <= Date.now()) {
@@ -115,6 +137,44 @@ export class AuthManager {
     return { device: pub, token }
   }
 
+  approveDevice(deviceId: string): boolean {
+    const dev = this.store.devices.find((d) => d.deviceId === deviceId)
+    if (!dev) return false
+    dev.approved = true
+    this.save()
+    return true
+  }
+
+  checkDeviceApproval(token: string | undefined): { found: boolean; approved: boolean; deviceId?: string } {
+    if (!token) return { found: false, approved: false }
+    if (safeEqual(token, this.store.lanToken)) return { found: true, approved: true }
+    const now = Date.now()
+    for (const dev of this.store.devices) {
+      if (Date.parse(dev.expiresAt) > now && safeEqual(token, dev.token)) {
+        return { found: true, approved: dev.approved, deviceId: dev.deviceId }
+      }
+    }
+    return { found: false, approved: false }
+  }
+
+  issueWsTicket(): { ticket: string; expiresAt: string } {
+    const now = Date.now()
+    for (const [k, exp] of this.wsTickets) {
+      if (exp <= now) this.wsTickets.delete(k)
+    }
+    const ticket = `wst_${randomBytes(20).toString('base64url')}`
+    const exp = now + WS_TICKET_TTL_MS
+    this.wsTickets.set(ticket, exp)
+    return { ticket, expiresAt: new Date(exp).toISOString() }
+  }
+
+  consumeWsTicket(ticket: string | undefined): boolean {
+    if (!ticket) return false
+    const exp = this.wsTickets.get(ticket)
+    this.wsTickets.delete(ticket)
+    return typeof exp === 'number' && exp > Date.now()
+  }
+
   verifyToken(token: string | undefined): { ok: boolean; deviceId?: string; isLan?: boolean } {
     if (!token) return { ok: false }
     if (safeEqual(token, this.store.lanToken)) return { ok: true, isLan: true }
@@ -128,15 +188,22 @@ export class AuthManager {
     return { ok: false }
   }
 
-  extractToken(req: IncomingMessage, url: URL): string | undefined {
+  extractToken(req: IncomingMessage): string | undefined {
     const auth = req.headers.authorization
     if (typeof auth === 'string' && auth.startsWith('Bearer ')) return auth.slice(7).trim()
-    return url.searchParams.get('token') || undefined
+    return undefined
   }
 
-  isAuthorized(req: IncomingMessage, url: URL): boolean {
+  isAuthorized(req: IncomingMessage): boolean {
     if (this.isDirectLoopback(req)) return true
-    return this.verifyToken(this.extractToken(req, url)).ok
+    return this.verifyToken(this.extractToken(req)).ok
+  }
+
+  isWsAuthorized(req: IncomingMessage, url: URL): boolean {
+    if (this.isDirectLoopback(req)) return true
+    if (this.verifyToken(this.extractToken(req)).ok) return true
+    const ticket = url.searchParams.get('ticket') || undefined
+    return this.consumeWsTicket(ticket)
   }
 
   listDevices(): PairedDevice[] {

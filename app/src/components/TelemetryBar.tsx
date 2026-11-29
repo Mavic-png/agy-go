@@ -4,19 +4,20 @@ import type { SessionViewState } from '@agy-go/projector'
 interface Props {
   state: SessionViewState
   models: ModelInfo[]
+  allowBypass: boolean
   onConfig: (patch: { model?: string; effort?: string; permissionMode?: PermissionMode }) => void
   onOpenDiff: () => void
 }
 
-const MODES: Array<{ id: PermissionMode; label: string }> = [
+const BASE_MODES: Array<{ id: PermissionMode; label: string }> = [
   { id: 'default', label: '询问审批' },
   { id: 'acceptEdits', label: '自动改文件' },
   { id: 'auto', label: '自动模式' },
   { id: 'plan', label: '规划模式' },
-  { id: 'bypassPermissions', label: '跳过审批' },
 ]
 
-export function TelemetryBar({ state, models, onConfig, onOpenDiff }: Props) {
+export function TelemetryBar({ state, models, allowBypass, onConfig, onOpenDiff }: Props) {
+  const modes = allowBypass ? [...BASE_MODES, { id: 'bypassPermissions' as PermissionMode, label: '跳过审批' }] : BASE_MODES
   const ctxPct = state.contextUsage?.size
     ? Math.min(100, Math.round((state.contextUsage.used / state.contextUsage.size) * 100))
     : 0
@@ -45,7 +46,7 @@ export function TelemetryBar({ state, models, onConfig, onOpenDiff }: Props) {
         onChange={(e) => onConfig({ permissionMode: e.target.value as PermissionMode })}
         aria-label="权限模式"
       >
-        {MODES.map((m) => (
+        {modes.map((m) => (
           <option key={m.id} value={m.id}>{m.label}</option>
         ))}
       </select>

@@ -13,11 +13,12 @@ interface Props {
   client: ApiClient
   session: SessionSummary
   models: ModelInfo[]
+  allowBypass: boolean
   onBack?: () => void
   onDelete: (id: string) => void
 }
 
-export function ChatView({ client, session, models, onBack, onDelete }: Props) {
+export function ChatView({ client, session, models, allowBypass, onBack, onDelete }: Props) {
   const [state, setState] = useState<SessionViewState>(() => ({
     ...createInitialViewState(session.id),
     title: session.title,
@@ -45,7 +46,7 @@ export function ChatView({ client, session, models, onBack, onDelete }: Props) {
     })
 
     const sock = new ReconnectingSocket(
-      () => client.wsUrl(`/ws/${encodeURIComponent(session.id)}`, { afterSeq: seqRef.current }),
+      () => client.wsUrlWithTicket(`/ws/${encodeURIComponent(session.id)}`, { afterSeq: seqRef.current }),
       (msg) => {
         if (msg.type === 'replay') {
           setState((prev) => {
@@ -84,6 +85,7 @@ export function ChatView({ client, session, models, onBack, onDelete }: Props) {
       <TelemetryBar
         state={state}
         models={models}
+        allowBypass={allowBypass}
         onConfig={(patch: { model?: string; effort?: string; permissionMode?: PermissionMode }) =>
           sockRef.current?.send({ type: 'set_config', ...patch })
         }

@@ -49,7 +49,7 @@ export function App() {
     if (!client) return
     void refreshAll()
     const sock = new ReconnectingSocket(
-      () => client.wsUrl('/ws/global'),
+      () => client.wsUrlWithTicket('/ws/global'),
       (msg) => { if (msg.type === 'sessions_changed') void refreshAll() },
     )
     const unsubTap = subscribeNotificationTap((sid) => {
@@ -99,6 +99,7 @@ export function App() {
             client={client}
             session={selectedSession}
             models={info?.agy.models || []}
+            allowBypass={Boolean(info?.allowBypassPermissions)}
             onBack={() => setSelectedSession(null)}
             onDelete={async (id) => {
               await client.del(`/api/sessions/${id}`)
@@ -147,6 +148,7 @@ export function App() {
           client={client}
           projects={projects}
           models={info?.agy.models || []}
+          allowBypass={Boolean(info?.allowBypassPermissions)}
           onCreated={(s) => { setSelectedOfficial(null); setActiveTab('sync'); setSelectedSession(s); void refreshAll() }}
           onClose={() => setNewOpen(false)}
         />

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { HubInfoResponse } from '@agy-go/protocol'
+import type { HubInfoResponse, PairedDevice } from '@agy-go/protocol'
 import type { ApiClient } from '../lib/api'
 import { createHostProfile, parseQrPayload, type HostProfile } from '../lib/connection'
 import {
@@ -22,10 +22,12 @@ interface Props {
 export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }: Props) {
   const [qrDataUrl, setQrDataUrl] = useState('')
   const [lanToken, setLanToken] = useState('')
+  const [devices, setDevices] = useState<PairedDevice[]>([])
   const [manualUrl, setManualUrl] = useState('')
   const [manualToken, setManualToken] = useState('')
   const [tunnelToken, setTunnelToken] = useState('')
   const [dutyRunning, setDutyRunning] = useState(false)
+  const [pendingHost, setPendingHost] = useState<HostProfile | null>(null)
   const [msg, setMsg] = useState('')
   const native = isNativeAndroid()
 
@@ -35,11 +37,41 @@ export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }
         .post<{ qrDataUrl: string; lanToken: string }>('/api/pair/offer')
         .then((res) => { setQrDataUrl(res.qrDataUrl); setLanToken(res.lanToken) })
         .catch(() => {})
+      const loadDevices = () => {
+        client
+          .get<{ devices: PairedDevice[] }>('/api/devices')
+          .then((res) => setDevices(res.devices))
+          .catch(() => {})
+      }
+      loadDevices()
+      const t = setInterval(loadDevices, 2000)
+      return () => clearInterval(t)
     }
     if (native) {
       void getAndroidDutyStatus().then((s) => setDutyRunning(s.running))
     }
   }, [client, native])
+
+  useEffect(() => {
+    if (!pendingHost) return
+    const t = setInterval(async () => {
+      try {
+        const res = await fetch(`${pendingHost.url}/api/pair/check`, {
+          headers: { Authorization: `Bearer ${pendingHost.token}` },
+        })
+        const data = (await res.json()) as { found?: boolean; approved?: boolean }
+        if (data.approved) {
+          onAddHost(pendingHost)
+          setPendingHost(null)
+          onClose()
+        } else if (data.found === false) {
+          setPendingHost(null)
+          setMsg('电脑端已拒绝或撤销此次配对')
+        }
+      } catch { /* retry */ }
+    }, 1500)
+    return () => clearInterval(t)
+  }, [pendingHost, onAddHost, onClose])
 
   const connectFromQrText = async (raw: string) => {
     const parsed = parseQrPayload(raw)
@@ -61,8 +93,13 @@ export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }
           token: data.token,
           fallbackUrl: parsed.lanUrl !== targetUrl ? parsed.lanUrl : undefined,
         })
-        onAddHost(profile)
-        onClose()
+        if (data.device?.approved) {
+          onAddHost(profile)
+          onClose()
+        } else {
+          setPendingHost(profile)
+          setMsg('扫码成功！请在电脑端「连接」面板点击「批准」确认此手机…')
+        }
       } catch (err) {
         setMsg(err instanceof Error ? err.message : '配对失败')
       }
@@ -151,6 +188,40 @@ export function ConnectModal({ client, info, onAddHost, onRefreshInfo, onClose }
                   {info?.tunnelUrl ? `外网隧道：${info.tunnelUrl}` : '外网隧道：未开启'}<br />
                   令牌：{lanToken}
                 </div>
+              </div>
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>设备配对审核与管理 ({devices.length})</div>
+                {devices.length === 0 && <div className="muted" style={{ fontSize: 12 }}>暂无已配对或待批准设备。</div>}
+                {devices.map((d) => (
+                  <div key={d.deviceId} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 500 }}>{d.name}</div>
+                      <div className="muted" style={{ fontSize: 11 }}>{d.approved ? '已授权' : '待批准'} · {d.platform}</div>
+                    </div>
+                    {!d.approved && (
+                      <button
+                        className="btn sm primary"
+                        onClick={async () => {
+                          if (!client) return
+                          await client.post(`/api/devices/${encodeURIComponent(d.deviceId)}/approve`)
+                          setDevices((prev) => prev.map((x) => x.deviceId === d.deviceId ? { ...x, approved: true } : x))
+                        }}
+                      >
+                        批准
+                      </button>
+                    )}
+                    <button
+                      className="btn sm danger"
+                      onClick={async () => {
+                        if (!client) return
+                        await client.del(`/api/devices/${encodeURIComponent(d.deviceId)}`)
+                        setDevices((prev) => prev.filter((x) => x.deviceId !== d.deviceId))
+                      }}
+                    >
+                      吊销
+                    </button>
+                  </div>
+                ))}
               </div>
               <div className="card">
                 <div style={{ fontWeight: 600, marginBottom: 6 }}>Cloudflare Tunnel 外出穿透（可选）</div>

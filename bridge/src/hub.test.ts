@@ -1,7 +1,10 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { parseTranscriptLines } from './agyTranscript.js'
 import { PushQueueManager } from './pushQueue.js'
+import { listDirectory } from './workspaceApi.js'
 
 describe('bridge core modules', () => {
   it('parses official Antigravity 2.0 transcript JSONL accurately', () => {
@@ -50,5 +53,10 @@ describe('bridge core modules', () => {
     ])
     assert.equal(afterAck, 'waiting')
     pq.unregister(token)
+  })
+
+  it('blocks sensitive credential directories from remote FS browsing', async () => {
+    await assert.rejects(() => listDirectory(join(homedir(), '.ssh')), /禁止/)
+    await assert.rejects(() => listDirectory(join(homedir(), '.gemini')), /禁止/)
   })
 })

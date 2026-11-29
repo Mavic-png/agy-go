@@ -8,7 +8,8 @@
 - **高密度遥测与精细控制**：上下文窗口占用条、实时 TPS 速率、运行中支持「排队续发 / 插队打断 / 停止」、审批卡片、原生多题问答（Elicitation）、Git Diff 审阅、电脑目录远程浏览。
 - **官方 Antigravity 2.0 伴生镜像**：自动只读同步 `~/.gemini/antigravity/brain` 与 `~/.gemini/antigravity-cli/brain` 中的历史和运行中对话，支持「一键带上下文转入同步工作台」继续双向交互。
 - **国内安卓免 GMS 后台通知值守**：原生 Kotlin `ForegroundService` 常驻「AGY Go 正在值守」+ 25 秒 HTTP 长轮询，不依赖 Google 服务，锁屏也能收到审批与完成提醒。
-- **灵活连接方式**：同一 Wi-Fi 扫码直连、Tailscale 自定义地址、或一键开启 Cloudflare Tunnel 外网穿透。
+- **灵活连接与安全模型**：同一 Wi-Fi 扫码直连、Tailscale 自定义地址、或一键开启 Cloudflare Tunnel 外网穿透；采用 **15 秒一次性 WebSocket 票据**（长期令牌永不进 URL）、电脑端手动批准新设备、白名单 CORS、默认禁止远程 `bypassPermissions`（`AGY_GO_ALLOW_BYPASS=1` 可显式放行）、屏蔽 `.ssh`/`.gemini` 凭据目录，以及安卓 **AndroidKeyStore AES-256-GCM** 密文存储。
+- **技术栈说明**：本项目名称 `AGY Go` 取意「像 DSH Go 一样随身同步」，实际技术栈为 **TypeScript (Node.js) + React/Vite + Capacitor + 原生 Kotlin Android**（非 Go 语言）。
 
 ## 快速使用
 

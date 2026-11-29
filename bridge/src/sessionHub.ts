@@ -10,7 +10,7 @@ import type {
   SessionSummary,
   SubmitPlacement,
 } from '@agy-go/protocol'
-import { asObj, fromAcpMode, openAgyAcp, parseCommands, type AgyAcpClient, type RpcId, type RpcObject } from './agyAcp.js'
+import { asObj, fromAcpMode, isBypassPermissionsAllowed, openAgyAcp, parseCommands, type AgyAcpClient, type RpcId, type RpcObject } from './agyAcp.js'
 import {
   buildElicitationReply,
   extractTextContent,
@@ -103,6 +103,10 @@ export class SessionHub {
     effort?: string
     permissionMode?: PermissionMode
   }): SessionSummary {
+    const requestedMode = opts.permissionMode || 'default'
+    if (requestedMode === 'bypassPermissions' && !isBypassPermissionsAllowed()) {
+      throw new Error('默认禁止跳过审批（bypassPermissions），如需开启请在电脑端设置 AGY_GO_ALLOW_BYPASS=1')
+    }
     const id = randomUUID()
     const cwd = opts.cwd?.trim() || homedir()
     const now = new Date().toISOString()
@@ -114,7 +118,7 @@ export class SessionHub {
       status: 'idle',
       model: opts.model,
       effort: opts.effort,
-      permissionMode: opts.permissionMode || 'default',
+      permissionMode: requestedMode,
       createdAt: now,
       updatedAt: now,
       messageCount: 0,
@@ -441,6 +445,9 @@ export class SessionHub {
   }
 
   async setConfig(id: string, opts: { model?: string; effort?: string; permissionMode?: PermissionMode }): Promise<void> {
+    if (opts.permissionMode === 'bypassPermissions' && !isBypassPermissionsAllowed()) {
+      throw new Error('默认禁止跳过审批（bypassPermissions），如需开启请在电脑端设置 AGY_GO_ALLOW_BYPASS=1')
+    }
     const entry = this.getOrCreateLive(id)
     const cur = this.store.get(id)
     if (!cur) return

@@ -82,4 +82,5 @@ export interface HubInfoResponse {
   tunnelError?: string
   agy: AgyHealthStatus
   conversationServiceAvailable: boolean
+  allowBypassPermissions: boolean
 }

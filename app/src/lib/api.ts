@@ -37,11 +37,14 @@ export class ApiClient {
     return this.request<T>(path, { method: 'DELETE' })
   }
 
-  wsUrl(path: string, params: Record<string, string | number | undefined> = {}): string {
+  async wsUrlWithTicket(path: string, params: Record<string, string | number | undefined> = {}): Promise<string> {
     const u = new URL(this.host.url)
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
     u.pathname = path
-    if (this.host.token) u.searchParams.set('token', this.host.token)
+    if (this.host.token) {
+      const { ticket } = await this.post<{ ticket: string }>('/api/ws-ticket')
+      u.searchParams.set('ticket', ticket)
+    }
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined) u.searchParams.set(k, String(v))
     }
@@ -56,16 +59,31 @@ export class ReconnectingSocket {
   private timer: ReturnType<typeof setTimeout> | null = null
 
   constructor(
-    private readonly getUrl: () => string,
+    private readonly getUrl: () => Promise<string> | string,
     private readonly onMessage: (msg: WsServerMessage) => void,
     private readonly onStatus?: (connected: boolean) => void,
   ) {
-    this.connect()
+    void this.connect()
   }
 
-  private connect(): void {
+  private scheduleReconnect(): void {
     if (this.closed) return
-    const ws = new WebSocket(this.getUrl())
+    this.timer = setTimeout(() => void this.connect(), this.retryMs)
+    this.retryMs = Math.min(this.retryMs * 1.8, 12_000)
+  }
+
+  private async connect(): Promise<void> {
+    if (this.closed) return
+    let url: string
+    try {
+      url = await this.getUrl()
+    } catch {
+      this.onStatus?.(false)
+      this.scheduleReconnect()
+      return
+    }
+    if (this.closed) return
+    const ws = new WebSocket(url)
     this.ws = ws
     ws.onopen = () => {
       this.retryMs = 1000
@@ -76,9 +94,7 @@ export class ReconnectingSocket {
     }
     ws.onclose = () => {
       this.onStatus?.(false)
-      if (this.closed) return
-      this.timer = setTimeout(() => this.connect(), this.retryMs)
-      this.retryMs = Math.min(this.retryMs * 1.8, 12_000)
+      this.scheduleReconnect()
     }
     ws.onerror = () => { ws.close() }
   }

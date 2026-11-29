@@ -49,6 +49,10 @@ class AgyDutyPlugin : Plugin() {
             call.reject("serverUrl and pullToken are required")
             return
         }
+        if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            call.reject("serverUrl must use http:// or https://")
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestPermissionForAlias("notifications", call, "startDutyAfterPerm")
         } else {

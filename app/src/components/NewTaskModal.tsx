@@ -8,11 +8,12 @@ interface Props {
   client: ApiClient
   projects: ProjectSummary[]
   models: ModelInfo[]
+  allowBypass: boolean
   onCreated: (session: SessionSummary) => void
   onClose: () => void
 }
 
-export function NewTaskModal({ client, projects, models, onCreated, onClose }: Props) {
+export function NewTaskModal({ client, projects, models, allowBypass, onCreated, onClose }: Props) {
   const [cwd, setCwd] = useState(projects[0]?.path || '')
   const [title, setTitle] = useState('')
   const [model, setModel] = useState('')
@@ -79,7 +80,7 @@ export function NewTaskModal({ client, projects, models, onCreated, onClose }: P
               <option value="acceptEdits">自动改文件</option>
               <option value="auto">自动模式</option>
               <option value="plan">规划模式</option>
-              <option value="bypassPermissions">跳过审批</option>
+              {allowBypass && <option value="bypassPermissions">跳过审批</option>}
             </select>
           </div>
           <input className="input" placeholder="会话标题（可选，默认取首句话）" value={title} onChange={(e) => setTitle(e.target.value)} />

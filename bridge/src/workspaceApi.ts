@@ -25,6 +25,12 @@ function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: str
   })
 }
 
+const SENSITIVE_SEGMENT_RE = /^(\.ssh|\.gemini|\.aws|\.gnupg|\.kube|\.azure|\.docker|appdata|\$recycle\.bin|system volume information)$/i
+
+function isSensitivePath(target: string): boolean {
+  return target.split(/[\\/]+/).some((seg) => seg && SENSITIVE_SEGMENT_RE.test(seg))
+}
+
 export async function listDirectory(targetPath?: string): Promise<{
   current: string
   parent: string | null
@@ -39,9 +45,12 @@ export async function listDirectory(targetPath?: string): Promise<{
     return { current: '', parent: null, entries: [{ name: '用户目录', path: homedir(), isDir: true }, ...drives] }
   }
   const current = resolve(targetPath || homedir())
+  if (isSensitivePath(current)) {
+    throw new Error('已禁止远程浏览系统或敏感凭据目录')
+  }
   const raw = await readdir(current, { withFileTypes: true })
   const entries = raw
-    .filter((d) => !d.name.startsWith('$') && d.name !== 'node_modules' && d.name !== '.git')
+    .filter((d) => !d.name.startsWith('$') && d.name !== 'node_modules' && d.name !== '.git' && !SENSITIVE_SEGMENT_RE.test(d.name))
     .map((d) => ({ name: d.name, path: join(current, d.name), isDir: d.isDirectory() }))
     .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))
     .slice(0, 200)

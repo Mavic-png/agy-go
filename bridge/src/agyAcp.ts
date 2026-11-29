@@ -280,10 +280,17 @@ export interface OpenAcpOptions {
   permissionMode?: PermissionMode
 }
 
+export function isBypassPermissionsAllowed(): boolean {
+  return process.env.AGY_GO_ALLOW_BYPASS === '1'
+}
+
 export async function openAgyAcp(opts: OpenAcpOptions): Promise<AgyAcpClient> {
   const binary = findAgyBinary()
   if (!binary) throw new Error('未找到 agy CLI，请先安装 Antigravity CLI。')
-  const bypass = opts.permissionMode === 'bypassPermissions'
+  if (opts.permissionMode === 'bypassPermissions' && !isBypassPermissionsAllowed()) {
+    throw new Error('默认禁止跳过审批（bypassPermissions），如需开启请在电脑端设置 AGY_GO_ALLOW_BYPASS=1')
+  }
+  const bypass = opts.permissionMode === 'bypassPermissions' && isBypassPermissionsAllowed()
   const args = ['acp', '--process-per-session', ...(bypass ? ['--dangerously-skip-permissions'] : [])]
   const client = new AgyAcpClient(binary, args, opts.cwd)
   client.launchedWithBypass = bypass

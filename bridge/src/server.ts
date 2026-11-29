@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { WsClientMessage, WsServerMessage } from '@agy-go/protocol'
-import { AuthManager } from './auth.js'
+import { AuthManager, resolveAllowedCorsOrigin } from './auth.js'
 import { resolveWebDistDir } from './config.js'
 import { Agy20Mirror } from './agy20Mirror.js'
 import { PushQueueManager } from './pushQueue.js'
@@ -49,12 +49,18 @@ export async function startHubServer(port: number): Promise<HubServerHandle> {
   })
 
   const server = createServer(async (req, res) => {
+    const cors = resolveAllowedCorsOrigin(req, tunnel.url)
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-        'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-      })
+      if (cors) {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': cors,
+          'Vary': 'Origin',
+          'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+        })
+      } else {
+        res.writeHead(403)
+      }
       res.end()
       return
     }
@@ -63,19 +69,19 @@ export async function startHubServer(port: number): Promise<HubServerHandle> {
       if (url.pathname === '/health' || url.pathname.startsWith('/api/')) {
         const { handleApiRoute } = await import('./routes.js')
         const handled = await handleApiRoute(req, res, url, { port, auth, hub, mirror, push, tunnel })
-        if (!handled) sendJson(res, 404, { error: 'Not Found' })
+        if (!handled) sendJson(res, 404, { error: 'Not Found' }, cors)
         return
       }
       serveStatic(url.pathname, webDist, res)
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : 'Internal Server Error' })
+      sendJson(res, 500, { error: err instanceof Error ? err.message : 'Internal Server Error' }, cors)
     }
   })
 
   const wss = new WebSocketServer({ noServer: true })
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
-    if (!auth.isAuthorized(req, url)) {
+    if (!auth.isWsAuthorized(req, url)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
       socket.destroy()
       return
@@ -83,9 +89,10 @@ export async function startHubServer(port: number): Promise<HubServerHandle> {
     wss.handleUpgrade(req, socket, head, (ws) => attachWs(ws, url, hub, globalSockets))
   })
 
+  const bindHost = process.env.AGY_GO_BIND?.trim() || '0.0.0.0'
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen)
-    server.listen(port, '0.0.0.0', () => resolveListen())
+    server.listen(port, bindHost, () => resolveListen())
   })
 
   return {
