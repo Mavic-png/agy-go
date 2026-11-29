@@ -11,10 +11,10 @@ async function main(): Promise<void> {
 
   console.log(`\n🚀 AGY Go Sync Hub v0.1.0 已启动`)
   console.log(`   电脑工作台: http://127.0.0.1:${handle.port}`)
-  console.log(`   局域网地址: ${primaryLan}`)
+  console.log(`   局域网地址: ${lanUrls.length ? lanUrls.join(' / ') : primaryLan}`)
   console.log(`   局域网令牌: ${handle.auth.getLanToken()}`)
 
-  const offer = handle.auth.createPairingOffer(primaryLan, handle.tunnel.url, getHostName())
+  const offer = handle.auth.createPairingOffer(primaryLan, handle.tunnel.url, getHostName(), lanUrls.slice(1, 4))
   try {
     const qrText = await QRCode.toString(offer.qrPayload, { type: 'terminal', small: true })
     console.log('\n📱 用安卓 AGY Go App 扫码连接（5 分钟内有效）：\n')

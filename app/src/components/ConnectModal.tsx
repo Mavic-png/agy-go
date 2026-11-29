@@ -100,16 +100,22 @@ export function ConnectModal({
   const connectFromQrText = async (raw: string) => {
     const parsed = parseQrPayload(raw)
     if (!parsed) { setMsg('无法识别二维码内容'); return }
-    const candidates = [parsed.tunnelUrl, parsed.lanUrl].filter((u): u is string => Boolean(u))
+    const candidates = [parsed.tunnelUrl, parsed.lanUrl, ...(parsed.lanUrls || [])]
+      .filter((u): u is string => Boolean(u))
+      .filter((u, idx, arr) => arr.indexOf(u) === idx)
     if (candidates.length === 0) { setMsg('二维码缺少电脑地址'); return }
 
     if (parsed.pairSecret) {
       let lastError = '配对失败'
+      setMsg(`正在连接电脑（共 ${candidates.length} 个候选地址）…`)
       for (const base of candidates) {
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), 5_000)
         try {
           const res = await fetch(`${base}/api/pair/claim`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
             body: JSON.stringify({
               pairSecret: parsed.pairSecret,
               name: native ? 'Android 手机' : '远程浏览器',
@@ -133,7 +139,12 @@ export function ConnectModal({
           }
           return
         } catch (err) {
-          lastError = err instanceof Error ? err.message : '配对失败'
+          const rawErr = err instanceof Error ? err.message : '配对失败'
+          lastError = /Failed to fetch|abort|Network/i.test(rawErr)
+            ? `无法连接 ${candidates.join(' / ')}：请确认电脑防火墙已放行 17480 端口，且手机 VPN 已绕过局域网`
+            : rawErr
+        } finally {
+          clearTimeout(timer)
         }
       }
       setMsg(lastError)
@@ -261,7 +272,7 @@ export function ConnectModal({
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>用安卓 AGY Go App 扫码连接此电脑</div>
                 {qrDataUrl && <img src={qrDataUrl} alt="配对二维码" style={{ width: 210, height: 210, borderRadius: 12 }} />}
                 <div className="mono muted" style={{ fontSize: 11.5, marginTop: 8 }}>
-                  局域网：{info?.lanUrls[0] || '未检测到'}<br />
+                  局域网：{info?.lanUrls.length ? info.lanUrls.join(' / ') : '未检测到'}<br />
                   {info?.tunnelUrl ? `外网隧道：${info.tunnelUrl}` : '外网隧道：未开启'}<br />
                   令牌：{lanToken}
                 </div>

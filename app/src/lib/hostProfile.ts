@@ -32,6 +32,7 @@ export function createHostProfile(opts: {
 export function parseQrPayload(raw: string): {
   hostName?: string
   lanUrl?: string
+  lanUrls?: string[]
   tunnelUrl?: string
   pairSecret?: string
   token?: string
@@ -41,9 +42,13 @@ export function parseQrPayload(raw: string): {
   if (s.startsWith('{')) {
     try {
       const o = JSON.parse(s) as Record<string, unknown>
+      const lanUrls = Array.isArray(o.lanUrls)
+        ? o.lanUrls.filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u))
+        : undefined
       return {
         hostName: typeof o.hostName === 'string' ? o.hostName : undefined,
         lanUrl: typeof o.lanUrl === 'string' ? o.lanUrl : typeof o.url === 'string' ? o.url : undefined,
+        lanUrls: lanUrls && lanUrls.length > 0 ? lanUrls : undefined,
         tunnelUrl: typeof o.tunnelUrl === 'string' ? o.tunnelUrl : undefined,
         pairSecret: typeof o.pairSecret === 'string' ? o.pairSecret : undefined,
         token: typeof o.token === 'string' ? o.token : undefined,

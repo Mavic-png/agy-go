@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { IncomingMessage } from 'node:http'
 import { parseTranscriptLines } from './agyTranscript.js'
 import { isLoopbackHostHeader, resolveAllowedCorsOrigin } from './auth.js'
+import { selectLanUrlsFromInterfaces } from './config.js'
 import { PushQueueManager } from './pushQueue.js'
 import { listDirectory, getGitFileDiff, isSensitivePath, parseGitStatusPorcelain } from './workspaceApi.js'
 
@@ -116,5 +117,17 @@ describe('bridge core modules', () => {
         ['M', 'app/src/App.tsx', false],
       ],
     )
+  })
+
+  it('excludes Mihomo/Clash 198.18.x.x TUN interfaces and prefers physical LAN IPs', () => {
+    const urls = selectLanUrlsFromInterfaces(
+      {
+        Mihomo: [{ address: '198.18.0.1', netmask: '255.255.0.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '198.18.0.1/16' }],
+        '以太网': [{ address: '192.168.1.113', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:01', internal: false, cidr: '192.168.1.113/24' }],
+        '以太网 2': [{ address: '192.168.170.104', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:02', internal: false, cidr: '192.168.170.104/24' }],
+      },
+      17480,
+    )
+    assert.deepEqual(urls, ['http://192.168.1.113:17480', 'http://192.168.170.104:17480'])
   })
 })

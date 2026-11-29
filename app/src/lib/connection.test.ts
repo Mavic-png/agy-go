@@ -7,12 +7,14 @@ describe('frontend host profile & QR parser', () => {
     const parsed = parseQrPayload(JSON.stringify({
       hostName: 'Dev-PC',
       lanUrl: 'http://192.168.1.5:17480',
+      lanUrls: ['http://192.168.1.5:17480', 'http://192.168.170.104:17480'],
       tunnelUrl: 'https://demo.trycloudflare.com',
       pairSecret: 'secret-abc',
     }))
     assert.deepEqual(parsed, {
       hostName: 'Dev-PC',
       lanUrl: 'http://192.168.1.5:17480',
+      lanUrls: ['http://192.168.1.5:17480', 'http://192.168.170.104:17480'],
       tunnelUrl: 'https://demo.trycloudflare.com',
       pairSecret: 'secret-abc',
       token: undefined,

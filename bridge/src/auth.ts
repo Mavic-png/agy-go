@@ -146,7 +146,12 @@ export class AuthManager {
     return isTrustedLoopbackOrigin(req.headers.origin, req.headers.host)
   }
 
-  createPairingOffer(lanUrl: string, tunnelUrl: string | null | undefined, hostName: string): PairingOffer {
+  createPairingOffer(
+    lanUrl: string,
+    tunnelUrl: string | null | undefined,
+    hostName: string,
+    altLanUrls?: string[],
+  ): PairingOffer {
     const now = Date.now()
     for (const [k, v] of this.pendingPairs) {
       if (v.expiresAtMs <= now) this.pendingPairs.delete(k)
@@ -155,10 +160,12 @@ export class AuthManager {
     const expiresAtMs = now + PAIR_TTL_MS
     const expiresAt = new Date(expiresAtMs).toISOString()
     this.pendingPairs.set(secret, { secret, expiresAtMs, expiresAt })
+    const allLan = [lanUrl, ...(altLanUrls || [])].filter((u, i, a) => Boolean(u) && a.indexOf(u) === i)
     const qrPayload = JSON.stringify({
       type: 'agy-go-pair',
       hostName,
       lanUrl,
+      ...(allLan.length > 1 ? { lanUrls: allLan } : {}),
       tunnelUrl: tunnelUrl || undefined,
       pairSecret: secret,
     })

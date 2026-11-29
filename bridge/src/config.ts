@@ -35,21 +35,35 @@ export function getHostName(): string {
   return process.env.AGY_GO_HOST_NAME?.trim() || hostname()
 }
 
-export function getLanUrls(port: number): string[] {
-  const nets = networkInterfaces()
-  const preferred: string[] = []
-  const secondary: string[] = []
+const VIRTUAL_IFACE_RE =
+  /vEthernet|WSL|Hyper-V|VirtualBox|VMware|Docker|Loopback|Tailscale|Mihomo|Clash|Meta|Sing-?box|Wintun|WireGuard|OpenVPN|TAP|TUN|ZeroTier|Hamachi|Radmin|NordLynx|VPN/i
+const BOGON_OR_FAKEIP_RE = /^(198\.1[89]\.|169\.254\.)/
+const PRIVATE_LAN_RE = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/
+
+export function selectLanUrlsFromInterfaces(
+  nets: ReturnType<typeof networkInterfaces>,
+  port: number,
+): string[] {
+  const lanPrimary: string[] = []
+  const otherPhysical: string[] = []
+  const virtualSecondary: string[] = []
   for (const [name, entries] of Object.entries(nets)) {
     if (!entries) continue
-    const isVirtual = /vEthernet|WSL|Hyper-V|VirtualBox|VMware|Docker|Loopback|Tailscale/i.test(name)
+    const isVirtual = VIRTUAL_IFACE_RE.test(name)
     for (const info of entries) {
       if (info.family !== 'IPv4' || info.internal) continue
+      if (BOGON_OR_FAKEIP_RE.test(info.address)) continue
       const url = `http://${info.address}:${port}`
-      if (isVirtual) secondary.push(url)
-      else preferred.push(url)
+      if (isVirtual) virtualSecondary.push(url)
+      else if (PRIVATE_LAN_RE.test(info.address)) lanPrimary.push(url)
+      else otherPhysical.push(url)
     }
   }
-  return [...preferred, ...secondary]
+  return [...lanPrimary, ...otherPhysical, ...virtualSecondary]
+}
+
+export function getLanUrls(port: number): string[] {
+  return selectLanUrlsFromInterfaces(networkInterfaces(), port)
 }
 
 export function resolveWebDistDir(): string {

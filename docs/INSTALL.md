@@ -168,7 +168,7 @@ npm run build
      ```powershell
      New-NetFirewallRule -DisplayName "AGY Go Sync Hub (TCP 17480)" -Direction Inbound -Protocol TCP -LocalPort 17480 -Action Allow
      ```
-   - 另请确认路由器未开启「AP 隔离 / 访客 Wi-Fi 隔离」。
+   - 另请确认路由器未开启「AP 隔离 / 访客 Wi-Fi 隔离」；如果手机开启了 VPN / 代理软件，请确认已开启「绕过局域网（Bypass LAN）」或临时关闭手机 VPN 测试。
 
 2. **页面提示 `login_required`？**
    - 在电脑终端执行 `agy acp --login` 完成 Google 登录，再点网页端「🔄 刷新状态」。

@@ -135,8 +135,9 @@ async function handleProtectedRoutes(
 
   if (path === '/api/pair/offer' && method === 'POST') {
     if (!requireLocal()) return true
-    const lanUrl = getLanUrls(ctx.port)[0] || `http://127.0.0.1:${ctx.port}`
-    const offer = ctx.auth.createPairingOffer(lanUrl, ctx.tunnel.url, getHostName())
+    const lanUrls = getLanUrls(ctx.port)
+    const lanUrl = lanUrls[0] || `http://127.0.0.1:${ctx.port}`
+    const offer = ctx.auth.createPairingOffer(lanUrl, ctx.tunnel.url, getHostName(), lanUrls.slice(1, 4))
     const qrDataUrl = await QRCode.toDataURL(offer.qrPayload, { margin: 1, width: 260 })
     reply(200, { ...offer, qrDataUrl, lanToken: ctx.auth.getLanToken() })
     return true
