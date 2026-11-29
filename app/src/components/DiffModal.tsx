@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ChevronLeft, GitCompareArrows, X } from 'lucide-react'
 import type { GitFileChange } from '@agy-go/protocol'
 import type { ApiClient } from '../lib/api'
 
@@ -53,10 +54,18 @@ export function DiffModal({ client, sessionId, onClose }: Props) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-handle" />
         <div className="topbar">
-          <div className="topbar-title">代码改动 {branch ? `· ${branch}` : ''}</div>
-          {selected && <button className="btn sm" onClick={() => setSelected(null)}>返回列表</button>}
-          <button className="btn sm" onClick={onClose}>关闭</button>
+          {selected && (
+            <button className="btn ghost icon" onClick={() => setSelected(null)} aria-label="返回列表">
+              <ChevronLeft size={18} />
+            </button>
+          )}
+          <div className="topbar-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <GitCompareArrows size={16} style={{ color: 'var(--brand)' }} />
+            <span>代码改动 {branch ? `· ${branch}` : ''}</span>
+          </div>
+          <button className="btn ghost icon" onClick={onClose} aria-label="关闭"><X size={18} /></button>
         </div>
         <div className="scroll" style={{ padding: 12 }}>
           {loading && <div className="muted">读取 Git 状态中…</div>}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { MessageSquarePlus, QrCode, RefreshCw, Smartphone, Sparkles } from 'lucide-react'
 import type { HubInfoResponse, OfficialConversationSummary, ProjectSummary, SessionSummary } from '@agy-go/protocol'
 import { ApiClient, ReconnectingSocket } from './lib/api'
 import { getActiveHostId, isLocalWebHost, loadHosts, saveHosts, setActiveHostId, type HostProfile } from './lib/connection'
@@ -197,14 +198,20 @@ export function App() {
         onSelectOfficial={(c) => { setSelectedSession(null); setSelectedOfficial(c) }}
         onNewTask={() => (client ? setNewOpen(true) : setConnectOpen(true))}
         onOpenConnect={() => setConnectOpen(true)}
+        onRefreshInfo={() => client && void client.get<HubInfoResponse>('/api/info?refresh=1').then(setInfo)}
       />
 
       <main className={`main-pane ${!hasDetail ? 'mobile-hidden' : ''}`}>
         {!client ? (
-          <div style={{ margin: 'auto', textAlign: 'center', padding: 24 }}>
-            <h2 style={{ marginBottom: 8 }}>欢迎使用 AGY Go</h2>
-            <p className="muted" style={{ marginBottom: 16 }}>扫码连接电脑端 Antigravity Sync Hub，实现电脑与手机实时同步对话。</p>
-            <button className="btn primary" onClick={() => setConnectOpen(true)}>📷 扫码连接电脑</button>
+          <div className="empty-hero">
+            <div className="hero-icon"><Sparkles size={26} /></div>
+            <h2 style={{ margin: 0, fontSize: 20 }}>欢迎使用 AGY Go</h2>
+            <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+              扫码连接电脑端 Antigravity Sync Hub，在电脑与手机间实时同步对话与审批。
+            </p>
+            <button className="btn primary" style={{ marginTop: 6 }} onClick={() => setConnectOpen(true)}>
+              <QrCode size={16} /> 扫码连接电脑
+            </button>
           </div>
         ) : selectedSession ? (
           <ChatView
@@ -238,22 +245,27 @@ export function App() {
             }}
           />
         ) : (
-          <div style={{ margin: 'auto', textAlign: 'center', padding: 24 }}>
-            {connError && <div className="pill red" style={{ marginBottom: 12 }}>{connError}</div>}
-            <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>AGY Go · 反重力双端同步工作台</div>
-            <div className="muted" style={{ marginBottom: 16 }}>
+          <div className="empty-hero">
+            <div className="hero-icon"><Sparkles size={26} /></div>
+            {connError && <div className="pill red">{connError}</div>}
+            <div style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-0.01em' }}>AGY Go · 双端同步工作台</div>
+            <div className="muted" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
               {info?.agy.status === 'ready'
                 ? `已连接 agy CLI ${info.agy.version || ''} · ${info.agy.models.length} 个可用模型`
                 : info?.agy.status === 'login_required'
-                  ? `检测到 agy CLI ${info.agy.version || ''}，请先在电脑终端执行 agy acp --login 登录 Google 账号`
+                  ? `检测到 agy CLI ${info.agy.version || ''}，请先在电脑终端执行 agy acp --login 完成 Google 登录`
                   : `反重力状态：${info?.agy.status || '检测中…'}`}
             </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button className="btn primary" onClick={() => setNewOpen(true)}>+ 新建同步对话</button>
-              <button className="btn" onClick={() => setConnectOpen(true)}>📱 手机扫码连接</button>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 6 }}>
+              <button className="btn primary" onClick={() => setNewOpen(true)}>
+                <MessageSquarePlus size={15} /> 新建同步对话
+              </button>
+              <button className="btn" onClick={() => setConnectOpen(true)}>
+                <Smartphone size={15} /> 手机扫码连接
+              </button>
               {info?.agy.status !== 'ready' && (
                 <button className="btn" onClick={() => client && void client.get<HubInfoResponse>('/api/info?refresh=1').then(setInfo)}>
-                  🔄 刷新状态
+                  <RefreshCw size={15} /> 刷新状态
                 </button>
               )}
             </div>

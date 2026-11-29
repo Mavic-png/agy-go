@@ -1,4 +1,14 @@
 import { useEffect, useState } from 'react'
+import {
+  BellRing,
+  Globe,
+  Laptop,
+  Link2,
+  QrCode,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react'
 import type { HubInfoResponse, PairedDevice } from '@agy-go/protocol'
 import type { ApiClient } from '../lib/api'
 import { createHostProfile, isLocalWebHost, parseQrPayload, type HostProfile } from '../lib/connection'
@@ -163,28 +173,35 @@ export function ConnectModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-handle" />
         <div className="topbar">
-          <div className="topbar-title">
-            {native ? '连接电脑 & 后台值守' : isRemoteClient ? '连接电脑主机' : '手机扫码连接 & 外网穿透'}
+          <div className="topbar-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Link2 size={16} style={{ color: 'var(--brand)' }} />
+            <span>{native ? '连接电脑 & 后台值守' : isRemoteClient ? '连接电脑主机' : '手机扫码连接 & 外网穿透'}</span>
           </div>
-          <button className="btn sm" onClick={onClose}>关闭</button>
+          <button className="btn ghost icon" onClick={onClose} aria-label="关闭"><X size={18} /></button>
         </div>
-        <div className="scroll" style={{ padding: 14 }}>
-          {msg && <div className="pill amber" style={{ marginBottom: 10 }}>{msg}</div>}
+        <div className="scroll" style={{ padding: 16 }}>
+          {msg && (
+            <div className="card callout-warn" style={{ padding: '10px 12px', fontSize: 12.5, lineHeight: 1.5, marginBottom: 12 }}>
+              {msg}
+            </div>
+          )}
 
           {isRemoteClient ? (
             <>
               {hosts.length > 0 && (
                 <div className="card">
-                  <div style={{ fontWeight: 600, marginBottom: 8 }}>已保存电脑 ({hosts.length})</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, marginBottom: 10 }}>
+                    <Laptop size={15} style={{ color: 'var(--brand)' }} /> 已保存电脑 ({hosts.length})
+                  </div>
                   {hosts.map((h) => {
                     const isCur = h.id === activeHostId
                     return (
-                      <div key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+                      <div key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0', borderTop: '1px solid var(--border)' }}>
+                        <span className={`brand-orb ${isCur ? 'ok' : ''}`} style={{ opacity: isCur ? 1 : 0.25 }} />
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 600 }}>
-                            {isCur ? '🟢 ' : ''}{h.name}
-                          </div>
+                          <div style={{ fontSize: 13.5, fontWeight: 600 }}>{h.name}</div>
                           <div className="mono muted" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {h.url}{h.fallbackUrl ? ` · 备:${h.fallbackUrl}` : ''}
                           </div>
@@ -192,7 +209,9 @@ export function ConnectModal({
                         {!isCur && (
                           <button className="btn sm primary" onClick={() => { onSelectHost(h.id); onClose() }}>切换</button>
                         )}
-                        <button className="btn sm danger" onClick={() => onRemoveHost(h.id)}>删除</button>
+                        <button className="btn ghost icon" onClick={() => onRemoveHost(h.id)} aria-label="删除主机">
+                          <Trash2 size={15} style={{ color: 'var(--red)' }} />
+                        </button>
                       </div>
                     )
                   })}
@@ -200,25 +219,30 @@ export function ConnectModal({
               )}
               {native && (
                 <div className="card">
-                  <div style={{ fontWeight: 600, marginBottom: 8 }}>扫码配对电脑</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, marginBottom: 10 }}>
+                    <QrCode size={15} style={{ color: 'var(--brand)' }} /> 扫码配对电脑
+                  </div>
                   <button
                     className="btn primary"
-                    style={{ width: '100%' }}
+                    style={{ width: '100%', padding: '11px 16px' }}
                     onClick={async () => {
                       const scanned = await scanAndroidQr()
                       if (scanned) await connectFromQrText(scanned)
                     }}
                   >
-                    📷 扫描电脑端 AGY Go 二维码
+                    <QrCode size={16} /> 扫描电脑端 AGY Go 二维码
                   </button>
                 </div>
               )}
               <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>手动输入（局域网 / Tailscale / Cloudflare）</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, marginBottom: 10 }}>
+                  <Globe size={15} style={{ color: 'var(--blue)' }} /> 手动输入（局域网 / Tailscale / 隧道）
+                </div>
                 <input className="input" placeholder="http://192.168.x.x:17480 或 https://..." value={manualUrl} onChange={(e) => setManualUrl(e.target.value)} style={{ marginBottom: 8 }} />
-                <input className="input" placeholder="令牌或粘贴二维码 JSON" value={manualToken} onChange={(e) => setManualToken(e.target.value)} style={{ marginBottom: 8 }} />
+                <input className="input" placeholder="令牌或粘贴二维码 JSON" value={manualToken} onChange={(e) => setManualToken(e.target.value)} style={{ marginBottom: 10 }} />
                 <button
                   className="btn primary"
+                  style={{ width: '100%' }}
                   onClick={() => {
                     if (manualToken.trim().startsWith('{')) void connectFromQrText(manualToken)
                     else if (manualUrl.trim()) { onAddHost(createHostProfile({ name: '我的电脑', url: manualUrl, token: manualToken })); onClose() }
@@ -229,13 +253,23 @@ export function ConnectModal({
               </div>
               {native && client && (
                 <div className="card">
-                  <div style={{ fontWeight: 600, marginBottom: 6 }}>免 GMS 后台通知值守（支持国产 ROM）</div>
-                  <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-                    状态：{dutyStatus.running ? '🟢 正在值守（25 秒长轮询）' : '⚪ 未开启'}
-                    {dutyStatus.lastPollAt ? ` · 最近心跳 ${new Date(dutyStatus.lastPollAt).toLocaleTimeString()}` : ''}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, marginBottom: 8 }}>
+                    <BellRing size={15} style={{ color: 'var(--green)' }} /> 免 GMS 后台通知值守
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                    <span className={`pill ${dutyStatus.running ? 'green' : ''}`}>
+                      {dutyStatus.running ? '正在值守 · 25s 长轮询' : '未开启'}
+                    </span>
+                    {dutyStatus.lastPollAt ? (
+                      <span className="muted" style={{ fontSize: 11.5 }}>
+                        心跳 {new Date(dutyStatus.lastPollAt).toLocaleTimeString()}
+                      </span>
+                    ) : null}
                   </div>
                   {dutyStatus.lastError && (
-                    <div className="pill red" style={{ marginBottom: 8 }}>⚠️ {dutyStatus.lastError}</div>
+                    <div className="pill red" style={{ marginBottom: 10, whiteSpace: 'normal', borderRadius: 10 }}>
+                      {dutyStatus.lastError}
+                    </div>
                   )}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <button
@@ -278,7 +312,9 @@ export function ConnectModal({
                 </div>
               </div>
               <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>设备配对审核与管理 ({devices.length})</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 600, marginBottom: 8 }}>
+                  <ShieldCheck size={15} style={{ color: 'var(--green)' }} /> 设备配对审核与管理 ({devices.length})
+                </div>
                 {devices.length === 0 && <div className="muted" style={{ fontSize: 12 }}>暂无已配对或待批准设备。</div>}
                 {devices.map((d) => (
                   <div key={d.deviceId} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>

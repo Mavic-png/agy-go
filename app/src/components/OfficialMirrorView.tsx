@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ArrowRightLeft, ChevronLeft, FolderOpen } from 'lucide-react'
 import type { OfficialConversationSummary, OfficialTranscriptItem, SessionSummary } from '@agy-go/protocol'
 import type { ApiClient } from '../lib/api'
 import { DirectoryModal } from './DirectoryModal'
@@ -66,24 +67,28 @@ export function OfficialMirrorView({ client, conversation, onBack, onHandedOff }
   return (
     <div className="main-pane" style={{ height: '100%' }}>
       <div className="topbar">
-        {onBack && <button className="btn sm" onClick={onBack}>← 返回</button>}
+        {onBack && (
+          <button className="btn ghost icon" onClick={onBack} aria-label="返回">
+            <ChevronLeft size={20} />
+          </button>
+        )}
         <div className="topbar-title">
           <div>{summary.title}</div>
           <div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
-            只读镜像 · {summary.source === 'antigravity-2.0' ? '官方 Antigravity 2.0 桌面端' : '独立 agy CLI'} · 每 4 秒自动刷新
+            只读镜像 · {summary.source === 'antigravity-2.0' ? 'Antigravity 2.0 桌面端' : '独立 agy CLI'} · 4s 自动刷新
           </div>
         </div>
         <button className="btn sm primary" disabled={busy} onClick={() => void handoff()}>
-          {busy ? '接力中…' : '一键转入同步工作台'}
+          <ArrowRightLeft size={13} /> {busy ? '接力中…' : '转入工作台'}
         </button>
       </div>
 
       <div className="telemetry">
-        <span className="muted">接力目录:</span>
-        <span className="mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <FolderOpen size={13} className="muted" style={{ flexShrink: 0 }} />
+        <span className="mono muted" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {targetCwd || '默认用户主目录'}
         </span>
-        <button className="btn sm" onClick={() => setBrowseOpen(true)}>选择目录</button>
+        <button className="btn sm" onClick={() => setBrowseOpen(true)}>切换目录</button>
       </div>
 
       <div className="scroll">

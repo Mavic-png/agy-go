@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FolderOpen, MessageSquarePlus, Sparkles, X } from 'lucide-react'
 import type { ModelInfo, PermissionMode, ProjectSummary, SessionSummary } from '@agy-go/protocol'
 import type { ApiClient } from '../lib/api'
 import { isNativeAndroid } from '../lib/nativeBridge'
@@ -57,18 +58,22 @@ export function NewTaskModal({ client, projects, models, availableEfforts, allow
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-handle" />
         <div className="topbar">
-          <div className="topbar-title">新建同步对话</div>
-          <button className="btn sm" onClick={onClose}>取消</button>
+          <div className="topbar-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <MessageSquarePlus size={16} style={{ color: 'var(--brand)' }} />
+            <span>新建同步对话</span>
+          </div>
+          <button className="btn ghost icon" onClick={onClose} aria-label="关闭"><X size={18} /></button>
         </div>
-        <div className="scroll" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {error && <div className="pill red">{error}</div>}
+        <div className="scroll" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {error && <div className="pill red" style={{ whiteSpace: 'normal', borderRadius: 10 }}>{error}</div>}
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>工作目录（留空即为日常对话）</div>
-            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+            <div className="section-label">工作目录（留空即为日常对话）</div>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
               <input className="input mono" placeholder="留空使用用户主目录，或选项目…" value={cwd} onChange={(e) => setCwd(e.target.value)} />
-              <button className="btn sm" onClick={() => setBrowseOpen(true)}>浏览</button>
-              <button className="btn sm" onClick={() => { setCwd(''); setTitle('日常对话') }}>日常</button>
+              <button className="btn sm" onClick={() => setBrowseOpen(true)}><FolderOpen size={14} /> 浏览</button>
+              <button className="btn sm" onClick={() => { setCwd(''); setTitle('日常对话') }}><Sparkles size={14} /> 日常</button>
             </div>
             {projects.length > 0 && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

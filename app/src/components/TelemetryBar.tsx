@@ -1,3 +1,4 @@
+import { GitCompareArrows } from 'lucide-react'
 import type { ModelInfo, PermissionMode } from '@agy-go/protocol'
 import type { SessionViewState } from '@agy-go/projector'
 
@@ -84,8 +85,8 @@ export function TelemetryBar({ state, models, availableEfforts, allowBypass, onC
         </span>
       )}
 
-      <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={onOpenDiff}>
-        Diff 改动
+      <button className="btn sm" style={{ marginLeft: 'auto', flexShrink: 0 }} onClick={onOpenDiff}>
+        <GitCompareArrows size={13} /> Diff
       </button>
     </div>
   )

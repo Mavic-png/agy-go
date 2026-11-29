@@ -568,7 +568,10 @@ export class SessionHub {
       }
     } catch (err) {
       if (entry.deleted || !this.store.get(id)) return
-      const msg = err instanceof Error ? err.message : String(err)
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      const msg = rawMsg === 'LOGIN_REQUIRED'
+        ? '本机 agy CLI 尚未登录 Google 账号：请在电脑终端运行 agy acp --login 完成登录（一次登录长期有效），完成后即可直接发送消息。'
+        : rawMsg
       this.emit(id, { type: 'turn.end', turn: entry.turn, reason: 'error', error: msg, durationMs: Date.now() - turnStart })
       this.updateSummary(id, { status: 'error', pendingDecision: undefined })
       this.pushQueue.broadcast({

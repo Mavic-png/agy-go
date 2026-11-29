@@ -363,6 +363,7 @@ export async function openAgyAcp(opts: OpenAcpOptions): Promise<AgyAcpClient> {
       effort: opts.effort,
       permissionMode: opts.permissionMode,
     })
+    if (cachedHealth && cachedHealth.value.status !== 'ready') cachedHealth = null
     return client
   } catch (err) {
     await client.close()

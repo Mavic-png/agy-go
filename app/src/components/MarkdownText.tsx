@@ -1,4 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react'
+import { Check, Copy } from 'lucide-react'
 
 function fallbackCopyText(text: string): boolean {
   const ta = document.createElement('textarea')
@@ -37,8 +38,12 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
     <div className="md-code-block">
       <div className="md-code-head">
         <span className="mono muted">{lang || 'code'}</span>
-        <button className="btn sm" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => void copy()}>
-          {copied ? '已复制' : '复制'}
+        <button
+          className="btn sm ghost"
+          style={{ padding: '2px 8px', fontSize: 11, color: copied ? 'var(--green)' : '#cbd5e1' }}
+          onClick={() => void copy()}
+        >
+          {copied ? <><Check size={12} /> 已复制</> : <><Copy size={12} /> 复制</>}
         </button>
       </div>
       <pre className="md-code-pre"><code>{code}</code></pre>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowUp, ImagePlus, Square, X, Zap } from 'lucide-react'
 import type { ImageAttachment, SlashCommandInfo, SubmitPlacement } from '@agy-go/protocol'
 import { processImageFiles } from '../lib/imageCompress'
 
@@ -79,13 +80,13 @@ export function Composer({ running, commands, supportsImages = true, onSend, onC
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {images.map((img, idx) => (
             <span key={idx} className="pill">
-              🖼️ {img.name.slice(0, 18)}
-              <button onClick={() => setImages((p) => p.filter((_, i) => i !== idx))}>×</button>
+              <ImagePlus size={12} /> {img.name.slice(0, 18)}
+              <button onClick={() => setImages((p) => p.filter((_, i) => i !== idx))} aria-label="移除图片"><X size={12} /></button>
             </span>
           ))}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+      <div className="composer-capsule">
         <input
           ref={fileRef}
           type="file"
@@ -99,19 +100,19 @@ export function Composer({ running, commands, supportsImages = true, onSend, onC
           }}
         />
         <button
-          className="btn"
+          className="btn ghost icon"
           disabled={!supportsImages}
           onClick={() => fileRef.current?.click()}
           title={supportsImages ? '添加图片（超 4MB 自动压缩，也支持粘贴截图）' : '当前模型暂不支持图片'}
+          aria-label="添加图片"
         >
-          📷
+          <ImagePlus size={18} />
         </button>
         <textarea
           ref={textRef}
-          className="input"
+          className="composer-input"
           rows={1}
-          style={{ resize: 'none', maxHeight: 110, flex: 1, overflowY: 'auto' }}
-          placeholder={running ? '运行中：输入指令可排队续发或打断…' : '输入指令或 /技能，支持粘贴截图…'}
+          placeholder={running ? '运行中：输入可排队续发或插队…' : '给反重力发消息或输入 /技能…'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
@@ -129,18 +130,20 @@ export function Composer({ running, commands, supportsImages = true, onSend, onC
           }}
         />
         {running ? (
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             {hasContent && (
               <>
                 <button className="btn sm primary" onClick={() => submit('followup')}>排队</button>
-                <button className="btn sm amber" onClick={() => submit('now')}>插队</button>
+                <button className="btn sm amber" onClick={() => submit('now')}><Zap size={12} /> 插队</button>
               </>
             )}
-            <button className="btn sm danger" onClick={onCancel}>停止</button>
+            <button className="send-round" style={{ background: 'var(--red)' }} onClick={onCancel} aria-label="停止生成">
+              <Square size={14} fill="currentColor" />
+            </button>
           </div>
         ) : (
-          <button className="btn primary" disabled={!hasContent} onClick={() => submit('turn')}>
-            发送
+          <button className="send-round" disabled={!hasContent} onClick={() => submit('turn')} aria-label="发送">
+            <ArrowUp size={18} strokeWidth={2.5} />
           </button>
         )}
       </div>

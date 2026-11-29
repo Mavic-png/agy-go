@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AlertCircle, Check, ChevronLeft, Pencil, Trash2, X } from 'lucide-react'
 import type { ImageAttachment, ModelInfo, PermissionMode, SessionSummary, SubmitPlacement } from '@agy-go/protocol'
 import { applyEvent, applyEvents, createInitialViewState, type SessionViewState } from '@agy-go/projector'
 import { ReconnectingSocket, type ApiClient } from '../lib/api'
@@ -128,13 +129,17 @@ export function ChatView({ client, session, models, availableEfforts, allowBypas
   return (
     <div className="main-pane" style={{ height: '100%' }}>
       <div className="topbar">
-        {onBack && <button className="btn sm" onClick={onBack}>← 返回</button>}
+        {onBack && (
+          <button className="btn ghost icon" onClick={onBack} aria-label="返回">
+            <ChevronLeft size={20} />
+          </button>
+        )}
         <div className="topbar-title">
           {renaming ? (
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <input
                 className="input"
-                style={{ padding: '4px 8px', fontSize: 13 }}
+                style={{ padding: '5px 10px', fontSize: 13.5 }}
                 value={renameText}
                 autoFocus
                 onChange={(e) => setRenameText(e.target.value)}
@@ -144,28 +149,34 @@ export function ChatView({ client, session, models, availableEfforts, allowBypas
                   if (e.key === 'Escape') setRenaming(false)
                 }}
               />
-              <button className="btn sm primary" onClick={() => void commitRename()}>保存</button>
-              <button className="btn sm" onClick={() => setRenaming(false)}>取消</button>
+              <button className="btn sm primary icon" onClick={() => void commitRename()} aria-label="保存"><Check size={15} /></button>
+              <button className="btn ghost icon" onClick={() => setRenaming(false)} aria-label="取消"><X size={15} /></button>
             </div>
           ) : (
             <div
-              style={{ cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', maxWidth: '100%' }}
               title="点击重命名会话"
               onClick={() => { setRenameText(state.title); setRenaming(true) }}
             >
-              {state.title} <span className="muted" style={{ fontSize: 11 }}>✎</span>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{state.title}</span>
+              <Pencil size={12} className="muted" style={{ flexShrink: 0, opacity: 0.7 }} />
             </div>
           )}
-          <div className="mono muted" style={{ fontSize: 11, fontWeight: 400 }}>{state.cwd}</div>
+          <div className="mono muted" style={{ fontSize: 11, fontWeight: 400, overflow: 'hidden', textOverflow: 'ellipsis' }}>{state.cwd}</div>
         </div>
-        <span className={`pill ${connected ? 'green' : 'red'}`}>{connected ? '同步中' : '重连中'}</span>
+        <span className={`pill ${connected ? 'green' : 'red'}`} style={{ fontSize: 11.5 }}>
+          <span className={`brand-orb ${connected ? 'ok' : ''}`} style={{ width: 6, height: 6, boxShadow: 'none' }} />
+          {connected ? '同步中' : '重连中'}
+        </span>
         {confirmDelete ? (
           <div style={{ display: 'flex', gap: 4 }}>
             <button className="btn sm danger" onClick={() => onDelete(session.id)}>确认删</button>
-            <button className="btn sm" onClick={() => setConfirmDelete(false)}>取消</button>
+            <button className="btn ghost icon" onClick={() => setConfirmDelete(false)} aria-label="取消"><X size={15} /></button>
           </div>
         ) : (
-          <button className="btn sm" onClick={() => setConfirmDelete(true)}>删除</button>
+          <button className="btn ghost icon" onClick={() => setConfirmDelete(true)} aria-label="删除会话">
+            <Trash2 size={16} />
+          </button>
         )}
       </div>
 
@@ -181,9 +192,10 @@ export function ChatView({ client, session, models, availableEfforts, allowBypas
       />
 
       {wsError && (
-        <div style={{ padding: '6px 14px', background: 'color-mix(in srgb, var(--red) 12%, var(--surface))', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ color: 'var(--red)', fontSize: 12.5, flex: 1 }}>⚠️ {wsError}</span>
-          <button className="btn sm" onClick={() => setWsError('')}>关闭</button>
+        <div style={{ padding: '8px 14px', background: 'color-mix(in srgb, var(--red) 12%, var(--surface))', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <AlertCircle size={15} style={{ color: 'var(--red)', flexShrink: 0 }} />
+          <span style={{ color: 'var(--red)', fontSize: 12.5, flex: 1 }}>{wsError}</span>
+          <button className="btn ghost icon" onClick={() => setWsError('')} aria-label="关闭提示"><X size={14} /></button>
         </div>
       )}
 
