@@ -1,13 +1,37 @@
 import { Fragment, useState, type ReactNode } from 'react'
 
+function fallbackCopyText(text: string): boolean {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.focus()
+  ta.select()
+  try {
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    document.body.removeChild(ta)
+  }
+}
+
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
+    let ok = false
     try {
-      await navigator.clipboard.writeText(code)
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code)
+        ok = true
+      }
+    } catch { /* fallback below */ }
+    if (!ok) ok = fallbackCopyText(code)
+    if (ok) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1600)
-    } catch { /* clipboard unavailable */ }
+    }
   }
   return (
     <div className="md-code-block">
@@ -47,10 +71,10 @@ function renderInline(line: string): ReactNode[] {
 }
 
 function renderTextSegment(segment: string, keyPrefix: string): ReactNode {
-  const lines = segment.split('\n')
+  const lines = segment.replace(/\r\n/g, '\n').split('\n')
   return lines.map((line, i) => {
     const key = `${keyPrefix}-${i}`
-    const h = line.match(/^(#{1,3})\s+(.+)$/)
+    const h = line.match(/^(#{1,6})\s+(.+)$/)
     if (h) {
       const level = h[1]!.length
       const size = level === 1 ? 16 : level === 2 ? 15 : 14
@@ -70,12 +94,13 @@ function renderTextSegment(segment: string, keyPrefix: string): ReactNode {
 
 export function MarkdownText({ text }: { text: string }) {
   const parts: Array<{ type: 'text' | 'code'; lang?: string; content: string }> = []
-  const fence = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)(?:```|$)/g
+  const fence = /```([^\r\n`]*)\r?\n([\s\S]*?)(?:```|$)/g
   let last = 0
   let m: RegExpExecArray | null
   while ((m = fence.exec(text)) !== null) {
     if (m.index > last) parts.push({ type: 'text', content: text.slice(last, m.index) })
-    parts.push({ type: 'code', lang: m[1] || '', content: m[2]!.replace(/\n$/, '') })
+    const rawInfo = (m[1] || '').trim().split(/\s+/)[0] || ''
+    parts.push({ type: 'code', lang: rawInfo, content: m[2]!.replace(/\r?\n$/, '') })
     last = m.index + m[0].length
   }
   if (last < text.length) parts.push({ type: 'text', content: text.slice(last) })

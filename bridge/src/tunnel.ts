@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { spawnCrossPlatform } from './agyBinary.js'
 
 const QUICK_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i
 
@@ -39,6 +40,11 @@ export class TunnelManager {
       this.error = '未检测到 cloudflared，请安装 cloudflared 或改用局域网 / Tailscale 直连。'
       return { status: this.status, url: null, error: this.error }
     }
+    if (token && !/^[A-Za-z0-9._=-]{16,2048}$/.test(token)) {
+      this.status = 'error'
+      this.error = 'Named Tunnel Token 格式无效'
+      return { status: this.status, url: null, error: this.error }
+    }
     this.status = 'starting'
     const normalizedPublicUrl = publicUrl?.trim().replace(/\/+$/, '') || null
     this.url = token && normalizedPublicUrl && /^https?:\/\//i.test(normalizedPublicUrl) ? normalizedPublicUrl : null
@@ -46,7 +52,7 @@ export class TunnelManager {
     const args = token
       ? ['tunnel', '--no-autoupdate', 'run', '--token', token]
       : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${localPort}`]
-    const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const proc = spawnCrossPlatform(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
     this.proc = proc
 
     return new Promise((resolve) => {

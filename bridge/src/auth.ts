@@ -30,7 +30,10 @@ const AUTH_FILE = join(DATA_DIR, 'auth.json')
 const PAIR_TTL_MS = 5 * 60_000
 const DEVICE_TTL_MS = 30 * 24 * 60 * 60_000
 const WS_TICKET_TTL_MS = 15_000
-const LOOPBACK_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i
+const LOOPBACK_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\]|::1)(:\d+)?$/i
+const PRIVATE_OR_TAILSCALE_IP_RE =
+  /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'cf-connecting-ip', 'x-real-ip']
 
 function sha256Hex(v: string): string {
   return createHash('sha256').update(v, 'utf8').digest('hex')
@@ -42,9 +45,35 @@ function safeEqual(a: string, b: string): boolean {
   return ba.length === bb.length && timingSafeEqual(ba, bb)
 }
 
+function isLoopbackSocket(req: IncomingMessage): boolean {
+  const addr = req.socket.remoteAddress || ''
+  if (addr !== '127.0.0.1' && addr !== '::1' && addr !== '::ffff:127.0.0.1') return false
+  return !PROXY_HEADERS.some((h) => Boolean(req.headers[h]))
+}
+
 export function isLoopbackHostHeader(hostHeader: string | undefined): boolean {
   if (!hostHeader || typeof hostHeader !== 'string') return false
   return LOOPBACK_HOST_RE.test(hostHeader.trim())
+}
+
+function isTrustedLoopbackOrigin(origin: string | undefined, hostHeader: string | undefined): boolean {
+  if (!origin) return true
+  try {
+    const u = new URL(origin)
+    const h = u.hostname.toLowerCase()
+    if (h !== '127.0.0.1' && h !== 'localhost' && h !== '[::1]' && h !== '::1') return false
+    const originPort = u.port || (u.protocol === 'https:' ? '443' : '80')
+    const trimmedHost = (hostHeader || '').trim()
+    const hostPortMatch = trimmedHost.startsWith('[')
+      ? trimmedHost.match(/\]:(\d+)$/)
+      : trimmedHost.includes('::')
+        ? null
+        : trimmedHost.match(/:(\d+)$/)
+    const hostPort = hostPortMatch ? hostPortMatch[1]! : '80'
+    return originPort === hostPort || originPort === '5173'
+  } catch {
+    return false
+  }
 }
 
 export function resolveAllowedCorsOrigin(req: IncomingMessage, tunnelUrl?: string | null): string | null {
@@ -60,9 +89,12 @@ export function resolveAllowedCorsOrigin(req: IncomingMessage, tunnelUrl?: strin
   }
   try {
     const u = new URL(origin)
-    const h = u.hostname
-    if (h === '127.0.0.1' || h === 'localhost' || h === '::1') return origin
-    if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return origin
+    const h = u.hostname.toLowerCase()
+    if (h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]') return origin
+    if (PRIVATE_OR_TAILSCALE_IP_RE.test(h)) return origin
+    if (req.headers.host && u.host.toLowerCase() === req.headers.host.trim().toLowerCase() && !isLoopbackSocket(req)) {
+      return origin
+    }
   } catch { /* ignore */ }
   return null
 }
@@ -109,12 +141,9 @@ export class AuthManager {
   }
 
   isDirectLoopback(req: IncomingMessage): boolean {
-    const addr = req.socket.remoteAddress || ''
-    const loopback = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
-    if (!loopback) return false
+    if (!isLoopbackSocket(req)) return false
     if (!isLoopbackHostHeader(req.headers.host)) return false
-    const proxyHeaders = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'cf-connecting-ip', 'x-real-ip']
-    return !proxyHeaders.some((h) => Boolean(req.headers[h]))
+    return isTrustedLoopbackOrigin(req.headers.origin, req.headers.host)
   }
 
   createPairingOffer(lanUrl: string, tunnelUrl: string | null | undefined, hostName: string): PairingOffer {

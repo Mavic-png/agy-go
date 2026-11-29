@@ -58,7 +58,21 @@ export function ChatView({ client, session, models, availableEfforts, allowBypas
       () => client.wsUrlWithTicket(`/ws/${encodeURIComponent(session.id)}`, { afterSeq: seqRef.current }),
       (msg) => {
         if (msg.type === 'hello') {
-          setState((prev) => (prev.status === 'starting' ? { ...prev, status: msg.status } : prev))
+          if (msg.latestSeq < seqRef.current) {
+            seqRef.current = 0
+            setState({
+              ...createInitialViewState(session.id),
+              title: session.title,
+              cwd: session.cwd,
+              model: session.model,
+              effort: session.effort,
+              permissionMode: session.permissionMode,
+              status: msg.status,
+            })
+            sock.send({ type: 'sync', afterSeq: 0 })
+          } else {
+            setState((prev) => (prev.status === 'starting' ? { ...prev, status: msg.status } : prev))
+          }
         } else if (msg.type === 'error') {
           setWsError(msg.message)
         } else if (msg.type === 'replay') {
@@ -84,6 +98,7 @@ export function ChatView({ client, session, models, availableEfforts, allowBypas
   useEffect(() => {
     if (!diffOpen) return
     const onBackEvent = (ev: Event) => {
+      if (ev.defaultPrevented) return
       ev.preventDefault()
       setDiffOpen(false)
     }
@@ -124,6 +139,7 @@ export function ChatView({ client, session, models, availableEfforts, allowBypas
                 autoFocus
                 onChange={(e) => setRenameText(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return
                   if (e.key === 'Enter') void commitRename()
                   if (e.key === 'Escape') setRenaming(false)
                 }}

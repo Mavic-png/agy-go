@@ -27,9 +27,10 @@ class AgyDutyService : Service() {
         const val ONGOING_ID = 1001
         const val EXTRA_SESSION_ID = "agy_session_id"
         const val ACTION_RELOAD = "app.agygo.mobile.ACTION_RELOAD"
+        private val GATEWAY_DOWN_CODES = setOf(502, 503, 504, 521, 522, 523, 524, 530)
     }
 
-    @Volatile private var active = false
+    @Volatile private var pollGen = 0
     @Volatile private var currentConn: HttpURLConnection? = null
     private var worker: Thread? = null
 
@@ -39,6 +40,7 @@ class AgyDutyService : Service() {
         ensureChannels()
         val cfg = DutyStore.load(this)
         if (cfg == null || !cfg.enabled) {
+            stopPoller()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -48,22 +50,28 @@ class AgyDutyService : Service() {
         } else {
             startForeground(ONGOING_ID, ongoing)
         }
-        if (active && intent?.action == ACTION_RELOAD) {
-            stopPoller()
-        }
-        if (!active) {
-            active = true
-            DutyStore.running = true
-            worker = Thread({ pollLoop() }, "AgyDutyPoller").apply {
-                isDaemon = true
-                start()
-            }
-        }
+        startPoller(forceReload = intent?.action == ACTION_RELOAD)
         return START_STICKY
     }
 
+    @Synchronized
+    private fun startPoller(forceReload: Boolean) {
+        if (!forceReload && worker?.isAlive == true) return
+        val nextGen = ++pollGen
+        try { currentConn?.disconnect() } catch (_: Exception) {}
+        currentConn = null
+        worker?.interrupt()
+        DutyStore.running = true
+        worker = Thread({ pollLoop(nextGen) }, "AgyDutyPoller-$nextGen").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    @Synchronized
     private fun stopPoller() {
-        active = false
+        ++pollGen
+        DutyStore.running = false
         try { currentConn?.disconnect() } catch (_: Exception) {}
         currentConn = null
         worker?.interrupt()
@@ -72,7 +80,6 @@ class AgyDutyService : Service() {
 
     override fun onDestroy() {
         stopPoller()
-        DutyStore.running = false
         super.onDestroy()
     }
 
@@ -99,13 +106,13 @@ class AgyDutyService : Service() {
             .build()
     }
 
-    private fun pollLoop() {
+    private fun pollLoop(myGen: Int) {
         var backoffMs = 2000L
         var ackIds = mutableListOf<String>()
         val seenIds = LinkedHashSet<String>()
         var urlIndex = 0
 
-        while (active && !Thread.currentThread().isInterrupted) {
+        while (myGen == pollGen && !Thread.currentThread().isInterrupted) {
             val cfg = DutyStore.load(this)
             if (cfg == null || !cfg.enabled) break
             val endpoints = listOf(cfg.serverUrl.trimEnd('/'), cfg.fallbackUrl.trimEnd('/'))
@@ -118,7 +125,7 @@ class AgyDutyService : Service() {
                 val url = URL("$baseUrl/api/push/pull")
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 8_000
+                    connectTimeout = 6_000
                     readTimeout = 35_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
@@ -132,6 +139,7 @@ class AgyDutyService : Service() {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
 
                 val code = conn.responseCode
+                if (myGen != pollGen) break
                 DutyStore.lastPollAt = System.currentTimeMillis()
                 if (code == 200) {
                     val text = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
@@ -157,15 +165,19 @@ class AgyDutyService : Service() {
                 } else if (code == 401) {
                     DutyStore.lastError = "授权已失效，请重新扫码配对"
                     Thread.sleep(30_000L)
+                } else if (code in GATEWAY_DOWN_CODES && endpoints.size > 1) {
+                    urlIndex = (urlIndex + 1) % endpoints.size
+                    DutyStore.lastError = "主线路不可用 (HTTP $code)，正在切换备用地址"
+                    Thread.sleep(1000L)
                 } else {
                     DutyStore.lastError = "HTTP $code"
                     Thread.sleep(backoffMs)
                     backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
                 }
-            } catch (e: InterruptedException) {
+            } catch (_: InterruptedException) {
                 break
             } catch (e: Exception) {
-                if (!active) break
+                if (myGen != pollGen) break
                 DutyStore.lastError = e.message ?: "网络断开"
                 if (endpoints.size > 1) {
                     urlIndex = (urlIndex + 1) % endpoints.size
@@ -179,7 +191,9 @@ class AgyDutyService : Service() {
                 conn?.disconnect()
             }
         }
-        DutyStore.running = false
+        if (myGen == pollGen) {
+            DutyStore.running = false
+        }
     }
 
     private fun reRegisterPush(baseUrl: String, cfg: DutyConfig) {

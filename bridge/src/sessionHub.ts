@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { basename, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type {
   AgentEvent,
@@ -21,6 +22,7 @@ import {
 } from './acpTranslator.js'
 import type { PushQueueManager } from './pushQueue.js'
 import { SessionStore } from './sessionStore.js'
+import { isSensitivePath } from './workspaceApi.js'
 
 export type SessionEventListener = (env: EventEnvelope) => void
 
@@ -42,6 +44,7 @@ interface LiveSession {
   acp: AgyAcpClient | null
   opening?: Promise<AgyAcpClient>
   openingCancelled: boolean
+  deleted: boolean
   pendingBypassRestart: boolean
   seq: number
   turn: number
@@ -56,6 +59,14 @@ interface LiveSession {
   pendingDeltaChunks: EventEnvelope[]
   pendingDeltaLen: number
 }
+
+const ROW_SEALING_EVENTS = new Set<AgentEvent['type']>([
+  'turn.start',
+  'turn.end',
+  'user.message',
+  'tool.call',
+  'notice',
+])
 
 export class SessionHub {
   readonly store = new SessionStore()
@@ -75,15 +86,51 @@ export class SessionHub {
     }
   }
 
+  private recoverDanglingEvents(id: string, events: EventEnvelope[]): EventEnvelope[] {
+    if (events.length === 0) return events
+    const openPerms = new Set<string>()
+    const openQuestions = new Set<string>()
+    let openTurn: number | null = null
+    let seq = events[events.length - 1]!.seq
+
+    for (const env of events) {
+      const ev = env.event
+      if (ev.type === 'permission.request') openPerms.add(ev.request.requestId)
+      else if (ev.type === 'permission.resolved') openPerms.delete(ev.requestId)
+      else if (ev.type === 'question.request') openQuestions.add(ev.request.requestId)
+      else if (ev.type === 'question.resolved') openQuestions.delete(ev.requestId)
+      else if (ev.type === 'turn.start') openTurn = ev.turn
+      else if (ev.type === 'turn.end') openTurn = null
+    }
+    if (openPerms.size === 0 && openQuestions.size === 0 && openTurn === null) return events
+
+    const now = new Date().toISOString()
+    const recovered = [...events]
+    const appendRecovery = (event: AgentEvent) => {
+      const env: EventEnvelope = { seq: ++seq, ts: now, sessionId: id, event }
+      this.store.appendEvent(id, env)
+      recovered.push(env)
+    }
+    for (const requestId of openPerms) appendRecovery({ type: 'permission.resolved', requestId, outcome: 'cancelled' })
+    for (const requestId of openQuestions) appendRecovery({ type: 'question.resolved', requestId, cancelled: true })
+    if (openTurn !== null) {
+      appendRecovery({ type: 'notice', level: 'warn', message: 'Hub 服务曾重启，上一轮未完成的输出已中止。' })
+      appendRecovery({ type: 'turn.end', turn: openTurn, reason: 'interrupted' })
+    }
+    return recovered
+  }
+
   private getOrCreateLive(id: string): LiveSession {
     let entry = this.live.get(id)
     if (!entry) {
-      const existing = this.store.readEvents(id)
+      const rawEvents = this.store.readEvents(id)
+      const existing = this.store.get(id) ? this.recoverDanglingEvents(id, rawEvents) : rawEvents
       const maxSeq = existing.length > 0 ? existing[existing.length - 1]!.seq : 0
       entry = {
         id,
         acp: null,
         openingCancelled: false,
+        deleted: false,
         pendingBypassRestart: false,
         seq: maxSeq,
         turn: 0,
@@ -101,26 +148,42 @@ export class SessionHub {
   }
 
   private flushPendingDelta(id: string, entry: LiveSession): void {
+    if (entry.deleted || !this.store.get(id)) {
+      entry.pendingDeltaChunks = []
+      entry.pendingDeltaType = undefined
+      entry.pendingDeltaLen = 0
+      return
+    }
     if (!entry.pendingDeltaType || entry.pendingDeltaChunks.length === 0) return
     const text = entry.pendingDeltaChunks
       .map((c) => (c.event.type === 'assistant.text.delta' || c.event.type === 'assistant.thinking.delta' ? c.event.text : ''))
       .join('')
+    const first = entry.pendingDeltaChunks[0]!
     const last = entry.pendingDeltaChunks[entry.pendingDeltaChunks.length - 1]!
     const compacted: EventEnvelope = {
       seq: last.seq,
       ts: last.ts,
       sessionId: id,
-      event: { type: entry.pendingDeltaType, text },
+      event: { type: entry.pendingDeltaType, text, startSeq: first.seq },
     }
     entry.pendingDeltaChunks = []
     entry.pendingDeltaType = undefined
     entry.pendingDeltaLen = 0
     this.store.appendEvent(id, compacted)
-    entry.persistedEvents.push(compacted)
+    const prevLast = entry.persistedEvents[entry.persistedEvents.length - 1]
+    if (prevLast && compacted.seq < prevLast.seq) {
+      entry.persistedEvents.push(compacted)
+      entry.persistedEvents.sort((a, b) => a.seq - b.seq)
+    } else {
+      entry.persistedEvents.push(compacted)
+    }
   }
 
   emit(id: string, event: AgentEvent): EventEnvelope {
     const entry = this.getOrCreateLive(id)
+    if (entry.deleted || !this.store.get(id)) {
+      return { seq: entry.seq, ts: new Date().toISOString(), sessionId: id, event }
+    }
     const isDelta = event.type === 'assistant.text.delta' || event.type === 'assistant.thinking.delta'
     if (isDelta) {
       if (entry.pendingDeltaType && entry.pendingDeltaType !== event.type) {
@@ -133,10 +196,11 @@ export class SessionHub {
       for (const sub of entry.subscribers) {
         try { sub(env) } catch { /* ignore */ }
       }
-      if (entry.pendingDeltaLen >= 16_384) this.flushPendingDelta(id, entry)
       return env
     }
-    this.flushPendingDelta(id, entry)
+    if (ROW_SEALING_EVENTS.has(event.type)) {
+      this.flushPendingDelta(id, entry)
+    }
     const env: EventEnvelope = { seq: ++entry.seq, ts: new Date().toISOString(), sessionId: id, event }
     this.store.appendEvent(id, env)
     entry.persistedEvents.push(env)
@@ -187,7 +251,14 @@ export class SessionHub {
       throw new Error('默认禁止跳过审批（bypassPermissions），如需开启请在电脑端设置 AGY_GO_ALLOW_BYPASS=1')
     }
     const id = randomUUID()
-    const cwd = opts.cwd?.trim() || homedir()
+    const rawCwd = opts.cwd?.trim()
+    const cwd = rawCwd ? resolve(rawCwd) : homedir()
+    if (rawCwd && isSensitivePath(cwd)) {
+      throw new Error('禁止将系统或敏感凭据目录设为会话工作目录')
+    }
+    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
+      throw new Error(`工作目录不存在或不是文件夹：${cwd}`)
+    }
     const now = new Date().toISOString()
     const summary: SessionSummary = {
       id,
@@ -254,6 +325,10 @@ export class SessionHub {
         effort: summary.effort,
         permissionMode: summary.permissionMode,
       })
+      if (entry.deleted || !this.store.get(id)) {
+        await acp.close()
+        throw new Error('会话已删除')
+      }
       entry.acp = acp
       this.wireAcpHandlers(id, entry, acp)
       this.updateSummary(id, {
@@ -492,6 +567,7 @@ export class SessionHub {
         })
       }
     } catch (err) {
+      if (entry.deleted || !this.store.get(id)) return
       const msg = err instanceof Error ? err.message : String(err)
       this.emit(id, { type: 'turn.end', turn: entry.turn, reason: 'error', error: msg, durationMs: Date.now() - turnStart })
       this.updateSummary(id, { status: 'error', pendingDecision: undefined })
@@ -504,8 +580,10 @@ export class SessionHub {
       })
     } finally {
       entry.running = false
-      const next = entry.queue.shift()
-      if (next) void this.runTurn(id, entry, next)
+      if (!entry.deleted && this.store.get(id)) {
+        const next = entry.queue.shift()
+        if (next) void this.runTurn(id, entry, next)
+      }
     }
   }
 
@@ -591,9 +669,23 @@ export class SessionHub {
 
   async deleteSession(id: string): Promise<boolean> {
     const entry = this.live.get(id)
-    if (entry?.acp) await entry.acp.close()
-    this.live.delete(id)
     const ok = this.store.delete(id)
+    if (entry) {
+      entry.deleted = true
+      entry.openingCancelled = true
+      entry.queue = []
+      entry.decisions.clear()
+      entry.subscribers.clear()
+      entry.pendingDeltaChunks = []
+      entry.pendingDeltaType = undefined
+      entry.pendingDeltaLen = 0
+      if (entry.acp) {
+        const activeAcp = entry.acp
+        entry.acp = null
+        await activeAcp.close()
+      }
+    }
+    this.live.delete(id)
     if (ok) this.notifyGlobal()
     return ok
   }

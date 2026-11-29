@@ -52,8 +52,8 @@ export type AgentEvent =
       imageCount?: number
       source?: 'pc' | 'mobile' | 'system'
     }
-  | { type: 'assistant.thinking.delta'; text: string }
-  | { type: 'assistant.text.delta'; text: string }
+  | { type: 'assistant.thinking.delta'; text: string; startSeq?: number }
+  | { type: 'assistant.text.delta'; text: string; startSeq?: number }
   | {
       type: 'tool.call'
       callId: string

@@ -88,6 +88,6 @@ export class SessionStore {
         if (env.seq > afterSeq) out.push(env)
       } catch { /* skip corrupt tail */ }
     }
-    return out
+    return out.sort((a, b) => a.seq - b.seq)
   }
 }

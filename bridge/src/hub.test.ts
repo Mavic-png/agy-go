@@ -2,8 +2,9 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { IncomingMessage } from 'node:http'
 import { parseTranscriptLines } from './agyTranscript.js'
-import { isLoopbackHostHeader } from './auth.js'
+import { isLoopbackHostHeader, resolveAllowedCorsOrigin } from './auth.js'
 import { PushQueueManager } from './pushQueue.js'
 import { listDirectory, getGitFileDiff, isSensitivePath, parseGitStatusPorcelain } from './workspaceApi.js'
 
@@ -80,12 +81,21 @@ describe('bridge core modules', () => {
     assert.equal(isSensitivePath('/repo/.env.example'), false)
   })
 
-  it('validates loopback Host headers against DNS rebinding', () => {
+  it('validates loopback Host headers and CORS origins (IPv6, Tailscale, same-host)', () => {
     assert.equal(isLoopbackHostHeader('127.0.0.1:17480'), true)
     assert.equal(isLoopbackHostHeader('localhost:17480'), true)
     assert.equal(isLoopbackHostHeader('[::1]:17480'), true)
+    assert.equal(isLoopbackHostHeader('::1'), true)
     assert.equal(isLoopbackHostHeader('evil.example:17480'), false)
     assert.equal(isLoopbackHostHeader(undefined), false)
+
+    const fakeReq = (origin: string, host: string, remoteAddress: string) =>
+      ({ headers: { origin, host }, socket: { remoteAddress } }) as unknown as IncomingMessage
+
+    assert.equal(resolveAllowedCorsOrigin(fakeReq('http://[::1]:17480', '[::1]:17480', '::1')), 'http://[::1]:17480')
+    assert.equal(resolveAllowedCorsOrigin(fakeReq('http://100.88.1.2:17480', '100.88.1.2:17480', '100.88.1.3')), 'http://100.88.1.2:17480')
+    assert.equal(resolveAllowedCorsOrigin(fakeReq('https://pc.tailnet.ts.net', 'pc.tailnet.ts.net', '100.88.1.3')), 'https://pc.tailnet.ts.net')
+    assert.equal(resolveAllowedCorsOrigin(fakeReq('http://evil.example:17480', 'evil.example:17480', '127.0.0.1')), null)
   })
 
   it('parses unborn repos, non-ASCII filenames, and renames from git status porcelain', () => {

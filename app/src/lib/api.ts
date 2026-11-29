@@ -1,6 +1,8 @@
 import type { WsClientMessage, WsServerMessage } from '@agy-go/protocol'
 import type { HostProfile } from './connection'
 
+const GATEWAY_DOWN_STATUS = new Set([502, 503, 504, 521, 522, 523, 524, 530])
+
 export class ApiClient {
   private activeBaseUrl: string
 
@@ -37,24 +39,38 @@ export class ApiClient {
       .filter((u): u is string => Boolean(u && /^https?:\/\//i.test(u)))
       .filter((u, idx, arr) => arr.indexOf(u) === idx)
 
-    let lastErr: unknown = null
-    for (const base of candidates) {
+    const timeoutMs = candidates.length > 1 ? 6_000 : 15_000
+    let lastErr: Error = new Error('网络连接失败')
+
+    for (let i = 0; i < candidates.length; i++) {
+      const base = candidates[i]!
+      let res: Response
       try {
-        const res = await this.fetchWithTimeout(`${base}${path}`, opts)
-        this.activeBaseUrl = base
-        const text = await res.text()
-        const data = text ? JSON.parse(text) : {}
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
-        return data as T
-      } catch (err) {
-        // Only fail over on network / abort errors, not 4xx/5xx API responses
-        if (err instanceof Error && !/Failed to fetch|NetworkError|AbortError|Load failed|fetch/i.test(`${err.name} ${err.message}`)) {
-          throw err
-        }
-        lastErr = err
+        res = await this.fetchWithTimeout(`${base}${path}`, opts, timeoutMs)
+      } catch (netErr) {
+        lastErr = netErr instanceof Error ? netErr : new Error('网络连接失败')
+        continue
       }
+
+      const text = await res.text()
+      let data: Record<string, unknown> = {}
+      if (text) {
+        try { data = JSON.parse(text) as Record<string, unknown> } catch { data = {} }
+      }
+
+      if (res.ok) {
+        this.activeBaseUrl = base
+        return data as T
+      }
+
+      const apiErr = new Error(typeof data.error === 'string' ? data.error : `HTTP ${res.status}`)
+      if (i < candidates.length - 1 && GATEWAY_DOWN_STATUS.has(res.status)) {
+        lastErr = apiErr
+        continue
+      }
+      throw apiErr
     }
-    throw (lastErr instanceof Error ? lastErr : new Error('网络连接失败'))
+    throw lastErr
   }
 
   get<T>(path: string): Promise<T> {

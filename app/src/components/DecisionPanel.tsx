@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PermissionRequest, QuestionRequest } from '@agy-go/protocol'
 
 interface Props {
@@ -14,10 +14,18 @@ export function DecisionPanel({ permissions, questions, onPermission, onQuestion
   const [submittedId, setSubmittedId] = useState<string | null>(null)
   const [sendError, setSendError] = useState('')
   const totalPending = permissions.length + questions.length
-  if (totalPending === 0) return null
-
   const perm = permissions[0]
   const qReq = !perm ? questions[0] : undefined
+  const activeRequestId = perm?.requestId ?? qReq?.requestId ?? null
+
+  useEffect(() => {
+    setAnswers({})
+    setOtherTexts({})
+    setSubmittedId(null)
+    setSendError('')
+  }, [activeRequestId])
+
+  if (totalPending === 0) return null
 
   const trySend = (reqId: string, fn: () => boolean, onSent?: () => void) => {
     setSendError('')

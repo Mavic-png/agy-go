@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { HubInfoResponse, OfficialConversationSummary, ProjectSummary, SessionSummary } from '@agy-go/protocol'
 import { ApiClient, ReconnectingSocket } from './lib/api'
-import { getActiveHostId, loadHosts, saveHosts, setActiveHostId, type HostProfile } from './lib/connection'
+import { getActiveHostId, isLocalWebHost, loadHosts, saveHosts, setActiveHostId, type HostProfile } from './lib/connection'
 import {
   exitAndroidApp,
   isNativeAndroid,
@@ -30,7 +30,10 @@ export function App() {
   const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null)
   const [selectedOfficial, setSelectedOfficial] = useState<OfficialConversationSummary | null>(null)
   const [newOpen, setNewOpen] = useState(false)
-  const [connectOpen, setConnectOpen] = useState(() => isNativeAndroid() && loadHosts().length === 0)
+  const [connectOpen, setConnectOpen] = useState(() => {
+    const initial = loadHosts()
+    return (isNativeAndroid() && initial.length === 0) || (!isLocalWebHost() && !initial[0]?.token)
+  })
   const [connError, setConnError] = useState('')
   const [pendingTapSessionId, setPendingTapSessionId] = useState<string | null>(null)
   const backStateRef = useRef({ connectOpen: false, newOpen: false, hasDetail: false })
@@ -128,14 +131,23 @@ export function App() {
     } catch { /* user can retry in ConnectModal */ }
   }, [])
 
+  const clearHostData = () => {
+    setInfo(null)
+    setSessions([])
+    setProjects([])
+    setOfficials([])
+    setSelectedSession(null)
+    setSelectedOfficial(null)
+    setConnError('')
+  }
+
   const addHost = (host: HostProfile) => {
     const next = [host, ...hosts.filter((h) => h.url !== host.url)]
     setHosts(next)
     saveHosts(next)
     setActiveId(host.id)
     setActiveHostId(host.id)
-    setSelectedSession(null)
-    setSelectedOfficial(null)
+    clearHostData()
     void syncAndroidDutyForHost(host)
   }
 
@@ -144,8 +156,7 @@ export function App() {
     if (!target) return
     setActiveId(target.id)
     setActiveHostId(target.id)
-    setSelectedSession(null)
-    setSelectedOfficial(null)
+    clearHostData()
     void syncAndroidDutyForHost(target)
   }
 
@@ -161,8 +172,7 @@ export function App() {
     } else if (isNativeAndroid()) {
       void stopAndroidDuty()
     }
-    setSelectedSession(null)
-    setSelectedOfficial(null)
+    clearHostData()
   }
 
   const hasDetail = Boolean(selectedSession || selectedOfficial)

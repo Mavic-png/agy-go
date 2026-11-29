@@ -1,9 +1,9 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { type ChildProcess } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgyHealthStatus, ModelInfo, PermissionMode, SlashCommandInfo } from '@agy-go/protocol'
-import { buildCleanAgyEnv, findAgyBinary, killProcessTree, readAgyVersion, safeRemoveDir } from './agyBinary.js'
+import { buildCleanAgyEnv, findAgyBinary, killProcessTree, readAgyVersion, safeRemoveDir, spawnCrossPlatform } from './agyBinary.js'
 
 export type RpcObject = Record<string, unknown>
 export type RpcId = string | number
@@ -97,11 +97,10 @@ export class AgyAcpClient {
   availableCommands: SlashCommandInfo[] = []
 
   constructor(binary: string, args: string[], cwd: string) {
-    this.proc = spawn(binary, args, {
+    this.proc = spawnCrossPlatform(binary, args, {
       cwd,
       env: buildCleanAgyEnv(cwd),
       stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
     })
     this.proc.stdout?.on('data', (chunk: Buffer) => this.onData(chunk))
     this.proc.stderr?.on('data', (chunk: Buffer) => this.onStderr(chunk))

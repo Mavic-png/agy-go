@@ -150,15 +150,20 @@ function applyTurnAndStreamEvent(base: SessionViewState, envelope: EventEnvelope
       const targetKind = event.type === 'assistant.thinking.delta' ? 'thinking' : 'assistant'
       const last = base.rows[base.rows.length - 1]
       if (last && last.kind === targetKind && last.streaming) {
-        const updated: ChatRow = { ...last, text: last.text + event.text }
+        const nextText =
+          event.startSeq !== undefined && event.startSeq === last.seq
+            ? event.text
+            : last.text + event.text
+        const updated: ChatRow = { ...last, text: nextText }
         return { ...base, rows: [...base.rows.slice(0, -1), updated] }
       }
+      const rowSeq = event.startSeq ?? seq
       return {
         ...base,
         rows: appendRow(sealStreaming(base.rows), {
           kind: targetKind,
-          id: `${targetKind}-${seq}`,
-          seq,
+          id: `${targetKind}-${rowSeq}`,
+          seq: rowSeq,
           ts,
           text: event.text,
           streaming: true,
@@ -247,7 +252,7 @@ function applyToolAndDecisionEvent(base: SessionViewState, envelope: EventEnvelo
     case 'notice':
       return {
         ...base,
-        rows: appendRow(base.rows, {
+        rows: appendRow(sealStreaming(base.rows), {
           kind: 'notice',
           id: `notice-${seq}`,
           seq,

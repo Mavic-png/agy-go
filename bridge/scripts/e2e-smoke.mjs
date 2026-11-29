@@ -44,6 +44,20 @@ try {
   })
   assert.equal(evilWsStatus, 403)
 
+  // Cross-port local origin must NOT get token-free loopback bypass
+  const crossPortRes = await fetch(`${base}/api/sessions`, {
+    headers: { Origin: 'http://127.0.0.1:9999' },
+  })
+  assert.equal(crossPortRes.status, 401)
+
+  // Non-existent cwd must be rejected
+  const badCwdRes = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: join(tmpData, 'does-not-exist-dir') }),
+  })
+  assert.equal(badCwdRes.status, 403)
+
   // Verify bypassPermissions is rejected by default
   const bypassRes = await fetch(`${base}/api/sessions`, {
     method: 'POST',
@@ -136,11 +150,12 @@ try {
   assert.ok(receivedA.some((m) => m.type === 'event' && m.envelope.event.text === '安全加固同步消息'))
   assert.ok(receivedB.some((m) => m.type === 'event' && m.envelope.event.text === '安全加固同步消息'))
 
-  // Verify delta compaction wrote a single combined assistant.text.delta on disk
+  // Verify delta compaction wrote a single combined assistant.text.delta with startSeq on disk
   const diskEvents = handle.hub.store.readEvents(sid)
   const deltaEvents = diskEvents.filter((e) => e.event.type === 'assistant.text.delta')
   assert.equal(deltaEvents.length, 1)
   assert.equal(deltaEvents[0].event.text, 'Hello!')
+  assert.equal(typeof deltaEvents[0].event.startSeq, 'number')
 
   // Verify session rename
   const renameRes = await (

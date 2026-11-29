@@ -40,6 +40,16 @@ export function DiffModal({ client, sessionId, onClose }: Props) {
     return () => { active = false }
   }, [client, sessionId, selected])
 
+  useEffect(() => {
+    if (!selected) return
+    const onBackEvent = (ev: Event) => {
+      ev.preventDefault()
+      setSelected(null)
+    }
+    window.addEventListener('agy-go-back', onBackEvent)
+    return () => window.removeEventListener('agy-go-back', onBackEvent)
+  }, [selected])
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>

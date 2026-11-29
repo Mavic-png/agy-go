@@ -122,7 +122,7 @@ export function Composer({ running, commands, supportsImages = true, onSend, onC
             }
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               submit(running ? 'followup' : 'turn')
             }

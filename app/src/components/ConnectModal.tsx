@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { HubInfoResponse, PairedDevice } from '@agy-go/protocol'
 import type { ApiClient } from '../lib/api'
-import { createHostProfile, parseQrPayload, type HostProfile } from '../lib/connection'
+import { createHostProfile, isLocalWebHost, parseQrPayload, type HostProfile } from '../lib/connection'
 import {
   getAndroidDutyStatus,
   isNativeAndroid,
@@ -34,20 +34,21 @@ export function ConnectModal({
   onRefreshInfo,
   onClose,
 }: Props) {
+  const native = isNativeAndroid()
+  const isRemoteClient = native || !isLocalWebHost()
   const [qrDataUrl, setQrDataUrl] = useState('')
   const [lanToken, setLanToken] = useState('')
   const [devices, setDevices] = useState<PairedDevice[]>([])
-  const [manualUrl, setManualUrl] = useState('')
+  const [manualUrl, setManualUrl] = useState(() => (!native && window.location.origin.startsWith('http') ? window.location.origin : ''))
   const [manualToken, setManualToken] = useState('')
   const [tunnelToken, setTunnelToken] = useState('')
   const [tunnelPublicUrl, setTunnelPublicUrl] = useState('')
   const [dutyStatus, setDutyStatus] = useState<{ running: boolean; lastPollAt?: number; lastError?: string }>({ running: false })
   const [pendingHost, setPendingHost] = useState<HostProfile | null>(null)
   const [msg, setMsg] = useState('')
-  const native = isNativeAndroid()
 
   useEffect(() => {
-    if (!native && client) {
+    if (!isRemoteClient && client) {
       client
         .post<{ qrDataUrl: string; lanToken: string }>('/api/pair/offer')
         .then((res) => { setQrDataUrl(res.qrDataUrl); setLanToken(res.lanToken) })
@@ -68,25 +69,30 @@ export function ConnectModal({
       const t = setInterval(loadDuty, 3000)
       return () => clearInterval(t)
     }
-  }, [client, native])
+  }, [client, isRemoteClient, native])
 
   useEffect(() => {
     if (!pendingHost) return
+    const urls = [pendingHost.url, pendingHost.fallbackUrl].filter((u): u is string => Boolean(u))
     const t = setInterval(async () => {
-      try {
-        const res = await fetch(`${pendingHost.url}/api/pair/check`, {
-          headers: { Authorization: `Bearer ${pendingHost.token}` },
-        })
-        const data = (await res.json()) as { found?: boolean; approved?: boolean }
-        if (data.approved) {
-          onAddHost(pendingHost)
-          setPendingHost(null)
-          onClose()
-        } else if (data.found === false) {
-          setPendingHost(null)
-          setMsg('电脑端已拒绝或撤销此次配对')
-        }
-      } catch { /* retry */ }
+      for (const base of urls) {
+        try {
+          const res = await fetch(`${base}/api/pair/check`, {
+            headers: { Authorization: `Bearer ${pendingHost.token}` },
+          })
+          if (!res.ok) continue
+          const data = (await res.json()) as { found?: boolean; approved?: boolean }
+          if (data.approved) {
+            onAddHost({ ...pendingHost, url: base, fallbackUrl: urls.find((u) => u !== base) })
+            setPendingHost(null)
+            onClose()
+          } else if (data.found === false) {
+            setPendingHost(null)
+            setMsg('电脑端已拒绝或撤销此次配对')
+          }
+          return
+        } catch { /* try fallback */ }
+      }
     }, 1500)
     return () => clearInterval(t)
   }, [pendingHost, onAddHost, onClose])
@@ -94,36 +100,52 @@ export function ConnectModal({
   const connectFromQrText = async (raw: string) => {
     const parsed = parseQrPayload(raw)
     if (!parsed) { setMsg('无法识别二维码内容'); return }
-    const targetUrl = parsed.tunnelUrl || parsed.lanUrl || ''
-    if (!targetUrl) { setMsg('二维码缺少电脑地址'); return }
+    const candidates = [parsed.tunnelUrl, parsed.lanUrl].filter((u): u is string => Boolean(u))
+    if (candidates.length === 0) { setMsg('二维码缺少电脑地址'); return }
+
     if (parsed.pairSecret) {
-      try {
-        const res = await fetch(`${targetUrl}/api/pair/claim`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pairSecret: parsed.pairSecret, name: 'Android 手机', platform: 'android' }),
-        })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.error || '配对失败')
-        const profile = createHostProfile({
-          name: data.hostName || parsed.hostName || '我的电脑',
-          url: targetUrl,
-          token: data.token,
-          fallbackUrl: parsed.lanUrl !== targetUrl ? parsed.lanUrl : undefined,
-        })
-        if (data.device?.approved) {
-          onAddHost(profile)
-          onClose()
-        } else {
-          setPendingHost(profile)
-          setMsg('扫码成功！请在电脑端「连接」面板点击「批准」确认此手机…')
+      let lastError = '配对失败'
+      for (const base of candidates) {
+        try {
+          const res = await fetch(`${base}/api/pair/claim`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              pairSecret: parsed.pairSecret,
+              name: native ? 'Android 手机' : '远程浏览器',
+              platform: native ? 'android' : 'web',
+            }),
+          })
+          const data = await res.json()
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+          const profile = createHostProfile({
+            name: data.hostName || parsed.hostName || '我的电脑',
+            url: base,
+            token: data.token,
+            fallbackUrl: candidates.find((u) => u !== base),
+          })
+          if (data.device?.approved) {
+            onAddHost(profile)
+            onClose()
+          } else {
+            setPendingHost(profile)
+            setMsg('请求已发送！请在电脑端「连接」面板点击「批准」确认此设备…')
+          }
+          return
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : '配对失败'
         }
-      } catch (err) {
-        setMsg(err instanceof Error ? err.message : '配对失败')
       }
+      setMsg(lastError)
       return
     }
-    onAddHost(createHostProfile({ name: parsed.hostName || '我的电脑', url: targetUrl, token: parsed.token || '' }))
+    const primary = candidates[0]!
+    onAddHost(createHostProfile({
+      name: parsed.hostName || '我的电脑',
+      url: primary,
+      token: parsed.token || '',
+      fallbackUrl: candidates.find((u) => u !== primary),
+    }))
     onClose()
   }
 
@@ -131,13 +153,15 @@ export function ConnectModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="topbar">
-          <div className="topbar-title">{native ? '连接电脑 & 后台值守' : '手机扫码连接 & 外网穿透'}</div>
+          <div className="topbar-title">
+            {native ? '连接电脑 & 后台值守' : isRemoteClient ? '连接电脑主机' : '手机扫码连接 & 外网穿透'}
+          </div>
           <button className="btn sm" onClick={onClose}>关闭</button>
         </div>
         <div className="scroll" style={{ padding: 14 }}>
           {msg && <div className="pill amber" style={{ marginBottom: 10 }}>{msg}</div>}
 
-          {native ? (
+          {isRemoteClient ? (
             <>
               {hosts.length > 0 && (
                 <div className="card">
@@ -163,19 +187,21 @@ export function ConnectModal({
                   })}
                 </div>
               )}
-              <div className="card">
-                <div style={{ fontWeight: 600, marginBottom: 8 }}>扫码配对电脑</div>
-                <button
-                  className="btn primary"
-                  style={{ width: '100%' }}
-                  onClick={async () => {
-                    const scanned = await scanAndroidQr()
-                    if (scanned) await connectFromQrText(scanned)
-                  }}
-                >
-                  📷 扫描电脑端 AGY Go 二维码
-                </button>
-              </div>
+              {native && (
+                <div className="card">
+                  <div style={{ fontWeight: 600, marginBottom: 8 }}>扫码配对电脑</div>
+                  <button
+                    className="btn primary"
+                    style={{ width: '100%' }}
+                    onClick={async () => {
+                      const scanned = await scanAndroidQr()
+                      if (scanned) await connectFromQrText(scanned)
+                    }}
+                  >
+                    📷 扫描电脑端 AGY Go 二维码
+                  </button>
+                </div>
+              )}
               <div className="card">
                 <div style={{ fontWeight: 600, marginBottom: 8 }}>手动输入（局域网 / Tailscale / Cloudflare）</div>
                 <input className="input" placeholder="http://192.168.x.x:17480 或 https://..." value={manualUrl} onChange={(e) => setManualUrl(e.target.value)} style={{ marginBottom: 8 }} />
@@ -190,7 +216,7 @@ export function ConnectModal({
                   保存并连接
                 </button>
               </div>
-              {client && (
+              {native && client && (
                 <div className="card">
                   <div style={{ fontWeight: 600, marginBottom: 6 }}>免 GMS 后台通知值守（支持国产 ROM）</div>
                   <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>

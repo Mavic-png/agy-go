@@ -15,7 +15,9 @@ interface DeviceQueue {
 }
 
 const MAX_PENDING_PER_DEVICE = 32
+const MAX_QUEUES = 64
 const ITEM_TTL_MS = 10 * 60_000
+const STALE_QUEUE_MS = 7 * 24 * 60 * 60_000
 const LONG_POLL_MS = 25_000
 
 export class PushQueueManager {
@@ -23,17 +25,28 @@ export class PushQueueManager {
 
   register(pullToken: string, deviceId?: string): void {
     if (!pullToken || pullToken.length < 16) return
+    const now = Date.now()
+    for (const [tok, q] of this.queues) {
+      if (now - q.lastPollAt > STALE_QUEUE_MS && q.waiters.size === 0) {
+        this.queues.delete(tok)
+      }
+    }
     const existing = this.queues.get(pullToken)
     if (existing) {
+      existing.lastPollAt = now
       if (deviceId) existing.deviceId = deviceId
       return
+    }
+    if (this.queues.size >= MAX_QUEUES) {
+      const oldest = [...this.queues.entries()].sort((a, b) => a[1].lastPollAt - b[1].lastPollAt)[0]
+      if (oldest) this.unregister(oldest[0])
     }
     this.queues.set(pullToken, {
       token: pullToken,
       deviceId,
       items: [],
       waiters: new Set(),
-      lastPollAt: Date.now(),
+      lastPollAt: now,
     })
   }
 

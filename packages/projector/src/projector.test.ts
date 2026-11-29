@@ -47,4 +47,19 @@ describe('SessionViewState projector', () => {
     assert.equal(state.rows[0]?.kind === 'tool' && state.rows[0].status, 'completed')
     assert.equal(state.rows[0]?.kind === 'tool' && state.rows[0].outputTail, 'OK')
   })
+
+  it('replaces streaming text without duplication when replaying compacted startSeq delta', () => {
+    const live = applyEvents(createInitialViewState('s1'), [
+      env(1, { type: 'turn.start', turn: 1 }),
+      env(2, { type: 'assistant.text.delta', text: 'Hel' }),
+      env(3, { type: 'assistant.text.delta', text: 'lo' }),
+    ])
+    const replayed = applyEvents(live, [
+      env(5, { type: 'assistant.text.delta', text: 'Hello world!', startSeq: 2 }),
+      env(6, { type: 'notice', level: 'info', message: 'done' }),
+    ])
+    assert.equal(replayed.rows.length, 2)
+    assert.equal(replayed.rows[0]?.kind === 'assistant' && replayed.rows[0].text, 'Hello world!')
+    assert.equal(replayed.rows[0]?.kind === 'assistant' && replayed.rows[0].streaming, false)
+  })
 })

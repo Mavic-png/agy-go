@@ -1,8 +1,9 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { OfficialConversationSummary, OfficialTranscriptItem } from '@agy-go/protocol'
+import { isSensitivePath } from './workspaceApi.js'
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 const MAX_READ_BYTES = 4 * 1024 * 1024
@@ -40,10 +41,13 @@ function inferCwdHint(toolCalls: Array<{ name: string; args: Record<string, unkn
       const val = args[key]
       if (typeof val !== 'string') continue
       const p = val.trim()
-      if (!p || p.includes('.gemini')) continue
-      if (/^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/')) {
-        return key === 'Cwd' || key === 'cwd' || key === 'DirectoryPath' || key === 'SearchPath' ? p : dirname(p)
-      }
+      if (!p || (!/^[A-Za-z]:[\\/]/.test(p) && !p.startsWith('/'))) continue
+      try {
+        if (!existsSync(p)) continue
+        const st = statSync(p)
+        const dir = st.isDirectory() ? p : dirname(p)
+        if (!isSensitivePath(dir)) return dir
+      } catch { /* ignore inaccessible path */ }
     }
   }
   return undefined
