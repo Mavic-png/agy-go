@@ -13,7 +13,9 @@
 
 ## 快速使用
 
-1. **启动电脑端 Sync Hub**：双击 `start-hub.bat`，或在终端运行：
+> 完整图文步骤（含首次登录、Windows 防火墙放行、国产安卓保活、Cloudflare/Tailscale 外网穿透与 FAQ）请查看 **[安装与使用教程 (docs/INSTALL.md)](docs/INSTALL.md)**。
+
+1. **登录与启动电脑端 Sync Hub**：首次先执行 `agy acp --login`，随后 Windows 双击 `start-hub.bat`（macOS/Linux 运行 `./start-hub.sh`），或在终端运行：
    ```powershell
    npm run start:hub
    ```
